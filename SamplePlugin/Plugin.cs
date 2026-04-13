@@ -6,6 +6,8 @@ using Dalamud.Plugin.Services;
 using System;
 using Dalamud.Game.Inventory;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
+using Dalamud.Game.Addon.Lifecycle;
+using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using SamplePlugin.Sources;
 using SamplePlugin.Windows;
 
@@ -17,6 +19,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static ICommandManager CommandManager { get; private set; } = null!;
     [PluginService] internal static IGameInventory GameInventory { get; private set; } = null!;
     [PluginService] internal static IClientState ClientState { get; private set; } = null!;
+    [PluginService] internal static IAddonLifecycle AddonLifecycle { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
     private const string CommandName = "/gil";
@@ -49,11 +52,20 @@ public sealed class Plugin : IDalamudPlugin
         GameInventory.InventoryChangedRaw += OnInventoryChangedRaw;
 
         SourceManager.Register(new RetainerSource());
+        SourceManager.Register(new QuestSource(AddonLifecycle));
+        SourceManager.Register(new MarketBoardSource(AddonLifecycle));
+        SourceManager.Register(new TeleportSource(AddonLifecycle));
+
+        AddonLifecycle.RegisterListener(AddonEvent.PostSetup, OnAnyAddonOpen);
+        AddonLifecycle.RegisterListener(AddonEvent.PreFinalize, OnAnyAddonClose);
     }
 
     public void Dispose()
     {
         GameInventory.InventoryChangedRaw -= OnInventoryChangedRaw;
+        AddonLifecycle.UnregisterListener(AddonEvent.PostSetup, OnAnyAddonOpen);
+        AddonLifecycle.UnregisterListener(AddonEvent.PreFinalize, OnAnyAddonClose);
+        SourceManager.Dispose();
         PluginInterface.UiBuilder.Draw -= WindowSystem.Draw;
         PluginInterface.UiBuilder.OpenConfigUi -= ToggleConfigUi;
         PluginInterface.UiBuilder.OpenMainUi -= ToggleMainUi;
@@ -70,7 +82,12 @@ public sealed class Plugin : IDalamudPlugin
         if (!ClientState.IsLoggedIn) return;
 
         foreach (var args in events)
-            Log.Debug($"[GilTracker] raw: event={args.Type} container={args.Item.ContainerType} itemId={args.Item.ItemId} qty={args.Item.Quantity}");
+        {
+            if (args is InventoryItemChangedArgs changed2)
+                Log.Debug($"[GilTracker] raw: event={args.Type} container={args.Item.ContainerType} itemId={args.Item.ItemId} qty={changed2.OldItemState.Quantity}->{changed2.Item.Quantity}");
+            else
+                Log.Debug($"[GilTracker] raw: event={args.Type} container={args.Item.ContainerType} itemId={args.Item.ItemId} qty={args.Item.Quantity}");
+        }
 
         foreach (var args in events)
         {
@@ -92,6 +109,16 @@ public sealed class Plugin : IDalamudPlugin
             Configuration.Save();
             Log.Information($"[GilTracker] delta={delta:+#;-#;0} total={changed.Item.Quantity} source={source ?? "未知"}");
         }
+    }
+
+    private void OnAnyAddonOpen(AddonEvent type, AddonArgs args)
+    {
+        Log.Debug($"[GilTracker] addon opened: {args.AddonName}");
+    }
+
+    private void OnAnyAddonClose(AddonEvent type, AddonArgs args)
+    {
+        Log.Debug($"[GilTracker] addon closed: {args.AddonName}");
     }
 
     private void OnCommand(string command, string args) => MainWindow.Toggle();
