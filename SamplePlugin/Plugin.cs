@@ -107,6 +107,7 @@ public sealed class Plugin : IDalamudPlugin
                 Note = source ?? string.Empty,
             };
             GilStorage.Append(record);
+            MainWindow.AddRecord(record);
             Log.Information($"[GilTracker] delta={delta:+#;-#;0} total={changed.Item.Quantity} source={source ?? "未知"}");
         }
     }

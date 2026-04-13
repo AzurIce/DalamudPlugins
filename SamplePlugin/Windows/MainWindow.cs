@@ -26,6 +26,13 @@ public class MainWindow : Window, IDisposable
 
     public void RefreshRecords() => _records = GilStorage.ReadMonth(_viewYear, _viewMonth);
 
+    public void AddRecord(GilRecord record)
+    {
+        // 只在查看当月时插入，否则不影响当前视图
+        if (record.Time.Year == _viewYear && record.Time.Month == _viewMonth)
+            _records.Insert(0, record);
+    }
+
     public override void Draw()
     {
         // 月份导航
