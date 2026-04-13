@@ -6,6 +6,7 @@ using Dalamud.Plugin.Services;
 using System;
 using Dalamud.Game.Inventory;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
+using SamplePlugin.Sources;
 using SamplePlugin.Windows;
 
 namespace SamplePlugin;
@@ -24,6 +25,7 @@ public sealed class Plugin : IDalamudPlugin
     public readonly WindowSystem WindowSystem = new("GilTracker");
     private ConfigWindow ConfigWindow { get; init; }
     private MainWindow MainWindow { get; init; }
+    public readonly GilSourceManager SourceManager = new();
 
     public Plugin()
     {
@@ -44,12 +46,12 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenConfigUi += ToggleConfigUi;
         PluginInterface.UiBuilder.OpenMainUi += ToggleMainUi;
 
-        GameInventory.ItemChanged += OnItemChanged;
+        GameInventory.InventoryChangedRaw += OnInventoryChangedRaw;
     }
 
     public void Dispose()
     {
-        GameInventory.ItemChanged -= OnItemChanged;
+        GameInventory.InventoryChangedRaw -= OnInventoryChangedRaw;
         PluginInterface.UiBuilder.Draw -= WindowSystem.Draw;
         PluginInterface.UiBuilder.OpenConfigUi -= ToggleConfigUi;
         PluginInterface.UiBuilder.OpenMainUi -= ToggleMainUi;
@@ -61,22 +63,38 @@ public sealed class Plugin : IDalamudPlugin
         CommandManager.RemoveHandler(CommandName);
     }
 
-    private void OnItemChanged(GameInventoryEvent type, InventoryEventArgs args)
+    private void OnInventoryChangedRaw(System.Collections.Generic.IReadOnlyCollection<InventoryEventArgs> events)
     {
         if (!ClientState.IsLoggedIn) return;
-        if (args.Item.ContainerType != GameInventoryType.Currency || args.Item.ItemId != 1) return;
-        if (args is not InventoryItemChangedArgs changed) return;
 
-        var delta = (int)changed.Item.Quantity - (int)changed.OldItemState.Quantity;
-        if (delta == 0) return;
+        foreach (var args in events)
+            Log.Debug($"[GilTracker] raw: event={args.Type} container={args.Item.ContainerType} itemId={args.Item.ItemId} qty={args.Item.Quantity}");
 
-        Configuration.Records.Add(new GilRecord
+        var hasRetainerGil = false;
+        foreach (var args in events)
+            if (args.Item.ContainerType == GameInventoryType.RetainerGil && args.Item.ItemId == 1)
+                hasRetainerGil = true;
+
+        foreach (var args in events)
         {
-            Time = DateTime.Now,
-            Delta = delta,
-            Total = changed.Item.Quantity,
-        });
-        Configuration.Save();
+            if (args.Item.ContainerType != GameInventoryType.Currency || args.Item.ItemId != 1) continue;
+            if (args is not InventoryItemChangedArgs changed) continue;
+
+            var delta = changed.Item.Quantity - changed.OldItemState.Quantity;
+            if (delta == 0) continue;
+
+            var source = hasRetainerGil ? "雇员" : null;
+
+            Configuration.Records.Add(new GilRecord
+            {
+                Time = DateTime.Now,
+                Delta = delta,
+                Total = changed.Item.Quantity,
+                Note = source ?? string.Empty,
+            });
+            Configuration.Save();
+            Log.Information($"[GilTracker] delta={delta:+#;-#;0} total={changed.Item.Quantity} source={source ?? "未知"}");
+        }
     }
 
     private void OnCommand(string command, string args) => MainWindow.Toggle();
