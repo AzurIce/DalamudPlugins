@@ -9,7 +9,7 @@ public class GilRecord
 {
     public DateTime Time { get; set; }
     public int Delta { get; set; }
-    public uint Total { get; set; }
+    public int Total { get; set; }
     public string Note { get; set; } = string.Empty;
 }
 
