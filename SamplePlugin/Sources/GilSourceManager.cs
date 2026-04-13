@@ -1,24 +1,19 @@
 using System.Collections.Generic;
+using Dalamud.Game.Inventory.InventoryEventArgTypes;
 
 namespace SamplePlugin.Sources;
 
-/// <summary>
-/// 管理所有金币来源检测器，按注册顺序询问，返回第一个确定的来源。
-/// </summary>
 public class GilSourceManager : System.IDisposable
 {
     private readonly List<IGilSource> _sources = new();
 
     public void Register(IGilSource source) => _sources.Add(source);
 
-    /// <summary>
-    /// 询问所有来源，返回第一个确定的标签，否则返回 null。
-    /// </summary>
-    public string? Detect(int delta)
+    public string? Detect(int delta, IReadOnlyCollection<InventoryEventArgs> events)
     {
         foreach (var source in _sources)
         {
-            var label = source.GetSource(delta);
+            var label = source.Detect(delta, events);
             if (label != null) return label;
         }
         return null;

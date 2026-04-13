@@ -47,6 +47,8 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi += ToggleMainUi;
 
         GameInventory.InventoryChangedRaw += OnInventoryChangedRaw;
+
+        SourceManager.Register(new RetainerSource());
     }
 
     public void Dispose()
@@ -70,11 +72,6 @@ public sealed class Plugin : IDalamudPlugin
         foreach (var args in events)
             Log.Debug($"[GilTracker] raw: event={args.Type} container={args.Item.ContainerType} itemId={args.Item.ItemId} qty={args.Item.Quantity}");
 
-        var hasRetainerGil = false;
-        foreach (var args in events)
-            if (args.Item.ContainerType == GameInventoryType.RetainerGil && args.Item.ItemId == 1)
-                hasRetainerGil = true;
-
         foreach (var args in events)
         {
             if (args.Item.ContainerType != GameInventoryType.Currency || args.Item.ItemId != 1) continue;
@@ -83,7 +80,7 @@ public sealed class Plugin : IDalamudPlugin
             var delta = changed.Item.Quantity - changed.OldItemState.Quantity;
             if (delta == 0) continue;
 
-            var source = hasRetainerGil ? "雇员" : null;
+            var source = SourceManager.Detect(delta, events);
 
             Configuration.Records.Add(new GilRecord
             {
