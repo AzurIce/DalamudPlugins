@@ -99,14 +99,14 @@ public sealed class Plugin : IDalamudPlugin
 
             var source = SourceManager.Detect(delta, events);
 
-            Configuration.Records.Add(new GilRecord
+            var record = new GilRecord
             {
                 Time = DateTime.Now,
                 Delta = delta,
                 Total = changed.Item.Quantity,
                 Note = source ?? string.Empty,
-            });
-            Configuration.Save();
+            };
+            GilStorage.Append(record);
             Log.Information($"[GilTracker] delta={delta:+#;-#;0} total={changed.Item.Quantity} source={source ?? "未知"}");
         }
     }

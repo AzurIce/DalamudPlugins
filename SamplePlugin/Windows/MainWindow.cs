@@ -1,5 +1,5 @@
 using System;
-using System.IO;
+using System.Collections.Generic;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
@@ -8,27 +8,34 @@ namespace SamplePlugin.Windows;
 
 public class MainWindow : Window, IDisposable
 {
-    private readonly Plugin plugin;
+    private List<GilRecord> _records = new();
+    private int _viewYear = DateTime.Now.Year;
+    private int _viewMonth = DateTime.Now.Month;
 
     public MainWindow(Plugin plugin) : base("Gil Tracker##main")
     {
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(420, 300),
+            MinimumSize = new Vector2(480, 300),
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue)
         };
-        this.plugin = plugin;
+        RefreshRecords();
     }
 
     public void Dispose() { }
 
+    public void RefreshRecords() => _records = GilStorage.ReadMonth(_viewYear, _viewMonth);
+
     public override void Draw()
     {
-        var records = plugin.Configuration.Records;
-
-        if (ImGui.Button("Clear")) { records.Clear(); plugin.Configuration.Save(); }
+        // 月份导航
+        if (ImGui.Button("<")) { if (--_viewMonth < 1) { _viewMonth = 12; _viewYear--; } RefreshRecords(); }
         ImGui.SameLine();
-        if (ImGui.Button("Export CSV")) ExportCsv();
+        ImGui.Text($"{_viewYear:D4}-{_viewMonth:D2}");
+        ImGui.SameLine();
+        if (ImGui.Button(">")) { if (++_viewMonth > 12) { _viewMonth = 1; _viewYear++; } RefreshRecords(); }
+        ImGui.SameLine();
+        if (ImGui.Button("Refresh")) RefreshRecords();
 
         ImGui.Separator();
 
@@ -42,9 +49,8 @@ public class MainWindow : Window, IDisposable
             ImGui.TableSetupColumn("Source");
             ImGui.TableHeadersRow();
 
-            for (var i = records.Count - 1; i >= 0; i--)
+            foreach (var r in _records)
             {
-                var r = records[i];
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn(); ImGui.Text(r.Time.ToString("MM-dd HH:mm:ss"));
                 ImGui.TableNextColumn();
@@ -56,19 +62,5 @@ public class MainWindow : Window, IDisposable
 
             ImGui.EndTable();
         }
-    }
-
-    private void ExportCsv()
-    {
-        var path = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            $"GilTracker_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
-
-        using var w = new StreamWriter(path);
-        w.WriteLine("Time,Delta,Total,Source");
-        foreach (var r in plugin.Configuration.Records)
-            w.WriteLine($"{r.Time:yyyy-MM-dd HH:mm:ss},{r.Delta},{r.Total},{r.Note}");
-
-        Plugin.Log.Information($"Gil records exported to {path}");
     }
 }
