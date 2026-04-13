@@ -1,12 +1,8 @@
 {
   "Author": "your name here",
-  "Name": "Sample Plugin",
-  "Punchline": "A short one-liner that shows up in /xlplugins.",
-  "Description": "A description that shows up in /xlplugins. List any major slash-command(s).",
+  "Name": "Gil Tracker",
+  "Punchline": "Records every gil change with timestamp.",
+  "Description": "Tracks gil changes and lets you export the history as CSV. Use /gil to open.",
   "ApplicableVersion": "any",
-  "Tags": [
-    "sample",
-    "plugin",
-    "goats"
-  ]
+  "Tags": ["gil", "tracker", "economy"]
 }
