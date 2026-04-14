@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
 
-namespace SamplePlugin.Sources;
+namespace GilTracker.Sources;
 
 /// <summary>
 /// 金币来源检测器。只在确定时返回标签，不确定时返回 null（宁漏判不误判）。

@@ -8,10 +8,10 @@ using Dalamud.Game.Inventory;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
-using SamplePlugin.Sources;
-using SamplePlugin.Windows;
+using GilTracker.Sources;
+using GilTracker.Windows;
 
-namespace SamplePlugin;
+namespace GilTracker;
 
 public sealed class Plugin : IDalamudPlugin
 {

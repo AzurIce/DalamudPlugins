@@ -1,5 +1,5 @@
 {
-  "Author": "your name here",
+  "Author": "AzurIce",
   "Name": "Gil Tracker",
   "Punchline": "Records every gil change with timestamp.",
   "Description": "Tracks gil changes and lets you export the history as CSV. Use /gil to open.",

@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
-namespace SamplePlugin;
+namespace GilTracker;
 
 public class GilRecord
 {

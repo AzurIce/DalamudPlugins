@@ -1,7 +1,7 @@
 using System;
 using Dalamud.Configuration;
 
-namespace SamplePlugin;
+namespace GilTracker;
 
 [Serializable]
 public class Configuration : IPluginConfiguration

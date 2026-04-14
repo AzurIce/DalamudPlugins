@@ -5,7 +5,7 @@ using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
 using Dalamud.Plugin.Services;
 
-namespace SamplePlugin.Sources;
+namespace GilTracker.Sources;
 
 /// <summary>
 /// 通过 JournalResult addon 打开时间窗口判断任务奖励金币。

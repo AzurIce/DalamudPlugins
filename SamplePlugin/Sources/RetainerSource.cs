@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using Dalamud.Game.Inventory;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
 
-namespace SamplePlugin.Sources;
+namespace GilTracker.Sources;
 
 public class RetainerSource : IGilSource
 {

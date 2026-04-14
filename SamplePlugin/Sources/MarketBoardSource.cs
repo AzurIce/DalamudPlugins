@@ -4,7 +4,7 @@ using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
 using Dalamud.Plugin.Services;
 
-namespace SamplePlugin.Sources;
+namespace GilTracker.Sources;
 
 /// <summary>
 /// ItemSearchResult 打开期间发生的金币减少标记为市场板购买。

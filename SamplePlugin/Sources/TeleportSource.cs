@@ -5,7 +5,7 @@ using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
 using Dalamud.Plugin.Services;
 
-namespace SamplePlugin.Sources;
+namespace GilTracker.Sources;
 
 /// <summary>
 /// 传送费用检测：
