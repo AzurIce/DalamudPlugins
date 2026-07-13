@@ -1,0 +1,250 @@
+using Dalamud.Plugin.Services;
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace XivLocalBridge;
+
+public sealed class LocalWebSocketServer : IDisposable
+{
+    private readonly Configuration configuration;
+    private readonly IPluginLog log;
+    private readonly EventHub events;
+    private readonly ConcurrentDictionary<Guid, ClientSession> clients = new();
+    private CancellationTokenSource? cancellation;
+    private TcpListener? listener;
+    private Task? acceptTask;
+
+    public LocalWebSocketServer(Configuration configuration, IPluginLog log, EventHub events)
+    {
+        this.configuration = configuration;
+        this.log = log;
+        this.events = events;
+        events.EventPublished += Broadcast;
+        EnsureToken();
+    }
+
+    public bool IsRunning => listener != null;
+    public int ClientCount => clients.Count;
+    public string Url => $"ws://127.0.0.1:{configuration.Port}/v1/events?token={configuration.Token}";
+
+    public void EnsureDesiredState()
+    {
+        if (configuration.Enabled) Start(); else Stop();
+    }
+
+    public void Start()
+    {
+        if (listener != null) return;
+        try
+        {
+            configuration.Port = Math.Clamp(configuration.Port, 1024, 65535);
+            listener = new TcpListener(IPAddress.Loopback, configuration.Port);
+            listener.Start();
+            cancellation = new CancellationTokenSource();
+            acceptTask = Task.Run(() => AcceptLoopAsync(listener, cancellation.Token));
+            log.Information($"[XivLocalBridge] Listening on {Url}");
+        }
+        catch (Exception ex)
+        {
+            listener?.Stop();
+            listener = null;
+            log.Error($"[XivLocalBridge] Failed to start WebSocket server: {ex}");
+        }
+    }
+
+    public void Stop()
+    {
+        cancellation?.Cancel();
+        listener?.Stop();
+        cancellation?.Dispose();
+        cancellation = null;
+        listener = null;
+        foreach (var session in clients.Values) session.Dispose();
+        clients.Clear();
+    }
+
+    public void RegenerateToken()
+    {
+        configuration.Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+        configuration.Save();
+        foreach (var session in clients.Values) session.Dispose();
+        clients.Clear();
+    }
+
+    private void EnsureToken()
+    {
+        if (!string.IsNullOrWhiteSpace(configuration.Token)) return;
+        configuration.Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+        configuration.Save();
+    }
+
+    private async Task AcceptLoopAsync(TcpListener activeListener, CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                var client = await activeListener.AcceptTcpClientAsync(token).ConfigureAwait(false);
+                _ = Task.Run(() => HandleClientAsync(client, token), token);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                log.Warning($"[XivLocalBridge] Accept failed: {ex.Message}");
+            }
+        }
+    }
+
+    private async Task HandleClientAsync(TcpClient client, CancellationToken token)
+    {
+        using (client)
+        {
+            try
+            {
+                var stream = client.GetStream();
+                var request = await ReadHandshakeAsync(stream, token).ConfigureAwait(false);
+                if (request == null || request.Path != "/v1/events" ||
+                    !request.Query.TryGetValue("token", out var tokenValue) ||
+                    !CryptographicOperations.FixedTimeEquals(
+                        Encoding.UTF8.GetBytes(tokenValue), Encoding.UTF8.GetBytes(configuration.Token)) ||
+                    !request.Headers.TryGetValue("Sec-WebSocket-Key", out var key))
+                {
+                    await WriteResponseAsync(stream, "401 Unauthorized", token).ConfigureAwait(false);
+                    return;
+                }
+
+                var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(
+                    key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+                var response = "HTTP/1.1 101 Switching Protocols\r\n" +
+                               "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
+                               $"Sec-WebSocket-Accept: {accept}\r\n\r\n";
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(response), token).ConfigureAwait(false);
+
+                using var socket = WebSocket.CreateFromStream(stream, true, null, TimeSpan.FromSeconds(30));
+                using var session = new ClientSession(socket);
+                var id = Guid.NewGuid();
+                clients[id] = session;
+                events.Publish("bridge.client.connected", new { clientCount = clients.Count });
+                await ReceiveUntilClosedAsync(socket, token).ConfigureAwait(false);
+                clients.TryRemove(id, out _);
+            }
+            catch (Exception ex) when (ex is IOException or WebSocketException or OperationCanceledException)
+            {
+                log.Debug($"[XivLocalBridge] Client disconnected: {ex.Message}");
+            }
+        }
+    }
+
+    private static async Task ReceiveUntilClosedAsync(WebSocket socket, CancellationToken token)
+    {
+        var buffer = new byte[1024];
+        while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
+        {
+            var result = await socket.ReceiveAsync(buffer, token).ConfigureAwait(false);
+            if (result.MessageType == WebSocketMessageType.Close) break;
+        }
+    }
+
+    private void Broadcast(string message)
+    {
+        var bytes = Encoding.UTF8.GetBytes(message);
+        foreach (var pair in clients)
+            _ = SendAsync(pair.Key, pair.Value, bytes);
+    }
+
+    private async Task SendAsync(Guid id, ClientSession session, byte[] bytes)
+    {
+        try
+        {
+            await session.SendLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (session.Socket.State == WebSocketState.Open)
+                    await session.Socket.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                session.SendLock.Release();
+            }
+        }
+        catch
+        {
+            clients.TryRemove(id, out _);
+            session.Dispose();
+        }
+    }
+
+    private static async Task<HandshakeRequest?> ReadHandshakeAsync(Stream stream, CancellationToken token)
+    {
+        var buffer = new byte[8192];
+        var length = 0;
+        while (length < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(length, buffer.Length - length), token).ConfigureAwait(false);
+            if (read == 0) return null;
+            length += read;
+            var text = Encoding.ASCII.GetString(buffer, 0, length);
+            if (!text.Contains("\r\n\r\n", StringComparison.Ordinal)) continue;
+
+            var lines = text.Split("\r\n", StringSplitOptions.None);
+            var requestParts = lines[0].Split(' ');
+            if (requestParts.Length < 2) return null;
+            var uri = new Uri("http://localhost" + requestParts[1]);
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var line in lines[1..])
+            {
+                var separator = line.IndexOf(':');
+                if (separator > 0) headers[line[..separator].Trim()] = line[(separator + 1)..].Trim();
+            }
+            var query = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var item in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = item.Split('=', 2);
+                if (parts.Length == 2) query[Uri.UnescapeDataString(parts[0])] = Uri.UnescapeDataString(parts[1]);
+            }
+            return new HandshakeRequest(uri.AbsolutePath, headers, query);
+        }
+        return null;
+    }
+
+    private static async Task WriteResponseAsync(Stream stream, string status, CancellationToken token)
+    {
+        var bytes = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        await stream.WriteAsync(bytes, token).ConfigureAwait(false);
+    }
+
+    public void Dispose()
+    {
+        events.EventPublished -= Broadcast;
+        Stop();
+        try { acceptTask?.Wait(TimeSpan.FromSeconds(1)); } catch { }
+    }
+
+    private sealed record HandshakeRequest(
+        string Path,
+        IReadOnlyDictionary<string, string> Headers,
+        IReadOnlyDictionary<string, string> Query);
+
+    private sealed class ClientSession : IDisposable
+    {
+        public ClientSession(WebSocket socket) => Socket = socket;
+
+        public WebSocket Socket { get; }
+        public SemaphoreSlim SendLock { get; } = new(1, 1);
+
+        public void Dispose()
+        {
+            Socket.Dispose();
+            SendLock.Dispose();
+        }
+    }
+}
