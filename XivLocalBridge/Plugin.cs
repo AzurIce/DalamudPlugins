@@ -13,6 +13,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IFramework Framework { get; private set; } = null!;
     [PluginService] internal static IClientState ClientState { get; private set; } = null!;
     [PluginService] internal static ICondition Condition { get; private set; } = null!;
+    [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
     private const string CommandName = "/xivbridge";
@@ -20,12 +21,15 @@ public sealed class Plugin : IDalamudPlugin
     private readonly EventHub events = new();
     private readonly GameEventSource gameEvents;
     private readonly FishingEventSource fishingEvents;
+    private readonly CollectionService collectionService;
     private readonly LocalWebSocketServer server;
 
     public Plugin()
     {
         configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
-        server = new LocalWebSocketServer(configuration, Log, events);
+        collectionService = new CollectionService(Framework, ClientState, DataManager, Log, events);
+        var requests = new RequestRouter(Framework, Log, collectionService);
+        server = new LocalWebSocketServer(configuration, Log, events, requests);
         gameEvents = new GameEventSource(ClientState, Condition, events);
         fishingEvents = new FishingEventSource(Framework, ClientState, Log, events);
         server.EnsureDesiredState();
@@ -68,6 +72,7 @@ public sealed class Plugin : IDalamudPlugin
         CommandManager.RemoveHandler(CommandName);
         gameEvents.Dispose();
         fishingEvents.Dispose();
+        collectionService.Dispose();
         server.Dispose();
     }
 }

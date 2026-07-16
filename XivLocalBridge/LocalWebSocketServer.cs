@@ -18,16 +18,18 @@ public sealed class LocalWebSocketServer : IDisposable
     private readonly Configuration configuration;
     private readonly IPluginLog log;
     private readonly EventHub events;
+    private readonly RequestRouter requests;
     private readonly ConcurrentDictionary<Guid, ClientSession> clients = new();
     private CancellationTokenSource? cancellation;
     private TcpListener? listener;
     private Task? acceptTask;
 
-    public LocalWebSocketServer(Configuration configuration, IPluginLog log, EventHub events)
+    public LocalWebSocketServer(Configuration configuration, IPluginLog log, EventHub events, RequestRouter requests)
     {
         this.configuration = configuration;
         this.log = log;
         this.events = events;
+        this.requests = requests;
         events.EventPublished += Broadcast;
         EnsureToken();
     }
@@ -134,7 +136,7 @@ public sealed class LocalWebSocketServer : IDisposable
                 var id = Guid.NewGuid();
                 clients[id] = session;
                 events.Publish("bridge.client.connected", new { clientCount = clients.Count });
-                await ReceiveUntilClosedAsync(socket, token).ConfigureAwait(false);
+                await ReceiveUntilClosedAsync(session, token).ConfigureAwait(false);
                 clients.TryRemove(id, out _);
             }
             catch (Exception ex) when (ex is IOException or WebSocketException or OperationCanceledException)
@@ -144,13 +146,40 @@ public sealed class LocalWebSocketServer : IDisposable
         }
     }
 
-    private static async Task ReceiveUntilClosedAsync(WebSocket socket, CancellationToken token)
+    private async Task ReceiveUntilClosedAsync(ClientSession session, CancellationToken token)
     {
-        var buffer = new byte[1024];
-        while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
+        const int maxMessageBytes = 64 * 1024;
+        var buffer = new byte[4096];
+        while (session.Socket.State == WebSocketState.Open && !token.IsCancellationRequested)
         {
-            var result = await socket.ReceiveAsync(buffer, token).ConfigureAwait(false);
-            if (result.MessageType == WebSocketMessageType.Close) break;
+            using var message = new MemoryStream();
+            WebSocketReceiveResult result;
+            do
+            {
+                result = await session.Socket.ReceiveAsync(buffer, token).ConfigureAwait(false);
+                if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    await session.Socket.CloseOutputAsync(
+                        result.CloseStatus ?? WebSocketCloseStatus.NormalClosure,
+                        result.CloseStatusDescription,
+                        token).ConfigureAwait(false);
+                    return;
+                }
+                if (result.MessageType != WebSocketMessageType.Text)
+                {
+                    await session.Socket.CloseAsync(WebSocketCloseStatus.InvalidMessageType, "Text messages only", token).ConfigureAwait(false);
+                    return;
+                }
+                message.Write(buffer, 0, result.Count);
+                if (message.Length > maxMessageBytes)
+                {
+                    await session.Socket.CloseAsync(WebSocketCloseStatus.MessageTooBig, "Message exceeds 64 KiB", token).ConfigureAwait(false);
+                    return;
+                }
+            } while (!result.EndOfMessage);
+
+            var response = await requests.HandleAsync(Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length)).ConfigureAwait(false);
+            await SendTextAsync(session, Encoding.UTF8.GetBytes(response), token).ConfigureAwait(false);
         }
     }
 
@@ -165,21 +194,26 @@ public sealed class LocalWebSocketServer : IDisposable
     {
         try
         {
-            await session.SendLock.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                if (session.Socket.State == WebSocketState.Open)
-                    await session.Socket.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None).ConfigureAwait(false);
-            }
-            finally
-            {
-                session.SendLock.Release();
-            }
+            await SendTextAsync(session, bytes, CancellationToken.None).ConfigureAwait(false);
         }
         catch
         {
             clients.TryRemove(id, out _);
             session.Dispose();
+        }
+    }
+
+    private static async Task SendTextAsync(ClientSession session, byte[] bytes, CancellationToken token)
+    {
+        await session.SendLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (session.Socket.State == WebSocketState.Open)
+                await session.Socket.SendAsync(bytes, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            session.SendLock.Release();
         }
     }
 

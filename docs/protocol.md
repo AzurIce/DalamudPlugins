@@ -4,13 +4,13 @@
 
 ## 1. 实现状态
 
-当前插件版本为 `0.1.0.0`，协议版本为 `1`。
+当前插件版本为 `0.2.0.0`，协议版本为 `1`。
 
 | 能力 | 状态 |
 | --- | --- |
 | Token 认证 | 已实现 |
 | 服务端事件推送 | 已实现 |
-| 客户端请求与服务端响应 | 尚未实现，格式已预留 |
+| 客户端请求与服务端响应 | 已实现 |
 | 事件订阅和过滤 | 尚未实现；当前连接会收到所有事件 |
 
 本文使用以下状态标记：
@@ -38,7 +38,9 @@ ws://127.0.0.1:<port>/v1/events?token=<token>
 ### 2.2 数据格式
 
 - 应用消息使用 UTF-8 JSON 文本帧。
-- 当前客户端发来的文本消息会被读取但不会处理；二进制消息没有协议语义。
+- 客户端请求使用 UTF-8 JSON 文本消息。单条完整消息最大为 64 KiB；WebSocket 分片会在解析前重组。
+- 二进制消息没有协议语义，服务器会以 `InvalidMessageType` 关闭连接。
+- 客户端发送 WebSocket Close 帧时，服务器会回复 Close 帧并完成标准关闭握手。
 - 当前不提供历史事件重放。客户端只会收到连接建立之后发布的事件。
 
 ## 3. 命名与 JSON 规则
@@ -177,16 +179,49 @@ EventFramework.Instance()
 | `message` | string | 当前固定为 `"hello"`。 |
 | `source` | string | 当前固定为 `"command"`。 |
 
-## 5. 请求与响应协议（预留，尚未实现）
+### 4.11 `collection.source.changed`
 
-未来只读查询会复用同一个 WebSocket 连接。当前服务器不会解析或响应以下消息，客户端现在发送请求只会被忽略。
+物品来源的可用性或内容发生变化时触发。插件登录后每秒检查一次；首次取得当前状态时也会发布。该事件用于及时捕捉只在相关界面打开后才由服务器下发的数据。
+
+| `data` 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `source` | string | 来源名称，见下表。 |
+| `availability` | string | `available`、`partial` 或 `notLoaded`。 |
+| `itemIds` | integer[] | 当前已加载容器中去重、升序排列的基础 Item Row ID。未加载不等于空。 |
+| `loadedContainers` | string[] | 本次快照中实际已加载的底层容器名称；升序排列。 |
+| `observedItemIds` | integer[] | 当前角色本次登录期间，插件曾从该来源观察到的 Item ID 并集；登出时清空。 |
+
+| `source` | 数据来源 | 加载语义 |
+| --- | --- | --- |
+| `inventory` | 四页背包和当前装备 | 通常在登录后可用。 |
+| `armoury` | 各兵装库分类 | 通常在登录后可用。 |
+| `saddlebag` | 普通及高级陆行鸟鞍囊 | 可能仅部分容器可用。 |
+| `retainer` | 当前加载的雇员背包、装备和出售栏 | 通常只有访问雇员时可用。 |
+| `cabinet` | `UIState.Cabinet` 与 `Cabinet` EXD 表 | 只有游戏向服务器请求并收到收藏柜数据后可用。 |
+| `glamourDresser` | `MirageManager.PrismBoxItemIds` | 只有投影台数据加载后可用，且游戏会在切换区域时清空。 |
+
+客户端必须把 `itemIds` 作为“该来源当前可见的物品”，不能把 `notLoaded` 或 `partial` 中缺失的物品解释为未拥有。`observedItemIds` 用于消费网页连接前已经捕捉、但随后因换区或关闭上下文而不可见的数据。投影台中的成套服装可能以 `MirageStoreSetItem` ID 存储；当前版本按游戏缓存中的基础 ID 原样报告，不自动展开为套装部件。
+
+### 4.12 `collection.item.unlocked`
+
+客户端通过 `collection.item-status` 查询到一个尚未解锁但可解锁的 Item 后，插件会将其加入有界轮询队列。当状态随后变为已解锁时发布本事件。
+
+| `data` 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `itemId` | integer | 已变为解锁状态的 Item Row ID。 |
+
+插件每秒最多复查 64 项，因此大量监视项的事件可能延迟。客户端连接或重连后仍应主动调用 `collection.item-status` 获取权威快照，不应只依赖事件历史。
+
+## 5. 请求与响应协议
+
+只读查询复用同一个 WebSocket 连接。请求可以并发发送，响应通过 `id` 与请求关联；事件可能穿插在响应之间。
 
 ### 5.1 请求
 
 ```json
 {
-  "id": "inventory-1",
-  "method": "inventory.snapshot",
+  "id": "collection-1",
+  "method": "collection.sources",
   "params": {}
 }
 ```
@@ -201,7 +236,7 @@ EventFramework.Instance()
 
 ```json
 {
-  "id": "inventory-1",
+  "id": "collection-1",
   "result": {}
 }
 ```
@@ -219,7 +254,9 @@ EventFramework.Instance()
 }
 ```
 
-预留错误码：
+如果请求 JSON 无法解析或没有可用的字符串 `id`，错误响应的 `id` 为 `null`。
+
+错误码：
 
 | `code` | 含义 |
 | --- | --- |
@@ -230,7 +267,59 @@ EventFramework.Instance()
 | `not_ready` | 游戏数据结构暂时不可读取，例如区域切换期间。 |
 | `internal_error` | 插件处理请求时发生未预期错误。 |
 
-请求协议实现时，具体方法必须在本文新增独立章节，定义参数、结果字段、可空性、失败条件和数据来源。`inventory.snapshot` 在上述示例中只是候选名称，目前不是可用方法。
+### 5.4 `collection.item-status`
+
+按 Item Row ID 查询物品关联的永久解锁动作状态。实现从当前游戏 `ExdModule` 的 Item sheet 读取行，并调用 `UIState.IsItemActionUnlocked`，不会修改游戏状态。
+
+请求：
+
+```json
+{
+  "id": "unlock-1",
+  "method": "collection.item-status",
+  "params": { "itemIds": [21072, 22482] }
+}
+```
+
+`itemIds` 必须包含 1 至 256 个非零 `uint32`；重复 ID 会去重。
+
+成功结果：
+
+```json
+{
+  "id": "unlock-1",
+  "result": {
+    "statuses": [
+      { "itemId": 21072, "status": "unlocked" },
+      { "itemId": 22482, "status": "locked" }
+    ]
+  }
+}
+```
+
+| `status` | 含义 |
+| --- | --- |
+| `unlocked` | 已登记或解锁。 |
+| `locked` | 尚未解锁，但该物品具有可登记的永久解锁动作；插件会开始监视其后续变化。 |
+| `notReady` | 该项所需的游戏数据暂未加载。 |
+| `unsupported` | 物品没有游戏可查询的永久解锁状态，例如普通装备。 |
+| `notFound` | 当前客户端 EXD 中不存在该 Item Row。 |
+
+未登录返回 `not_logged_in`；角色状态未加载完成返回 `not_ready`。
+
+### 5.5 `collection.sources`
+
+返回 4.11 节定义的所有物品来源当前快照，不接受参数。
+
+```json
+{
+  "id": "sources-1",
+  "method": "collection.sources",
+  "params": {}
+}
+```
+
+成功结果的 `result.sources` 是 `collection.source.changed` 数据对象的数组。未登录返回 `not_logged_in`；角色状态未加载完成返回 `not_ready`。
 
 ## 6. 安全与只读边界
 
