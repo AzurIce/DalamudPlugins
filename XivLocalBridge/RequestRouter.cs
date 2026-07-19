@@ -21,12 +21,18 @@ public sealed class RequestRouter
     private readonly IFramework framework;
     private readonly IPluginLog log;
     private readonly CollectionService collections;
+    private readonly InventoryService inventory;
 
-    public RequestRouter(IFramework framework, IPluginLog log, CollectionService collections)
+    public RequestRouter(
+        IFramework framework,
+        IPluginLog log,
+        CollectionService collections,
+        InventoryService inventory)
     {
         this.framework = framework;
         this.log = log;
         this.collections = collections;
+        this.inventory = inventory;
     }
 
     public async Task<string> HandleAsync(string message)
@@ -50,6 +56,8 @@ public sealed class RequestRouter
             {
                 "collection.item-status" => await HandleItemStatusAsync(id, paramsElement).ConfigureAwait(false),
                 "collection.sources" => await HandleSourcesAsync(id, paramsElement).ConfigureAwait(false),
+                "inventory.containers" => await HandleInventoryContainersAsync(id, paramsElement).ConfigureAwait(false),
+                "inventory.container" => await HandleInventoryContainerAsync(id, paramsElement).ConfigureAwait(false),
                 var method => Error(id, "method_not_found", $"Unknown method: {method}"),
             };
         }
@@ -64,6 +72,10 @@ public sealed class RequestRouter
         catch (CollectionNotLoggedInException)
         {
             return Error(id, "not_logged_in", "No character is currently logged in.");
+        }
+        catch (InventoryContainerNotFoundException ex)
+        {
+            return Error(id, "container_not_found", $"Unknown inventory container: {ex.ContainerId}");
         }
         catch (Exception ex)
         {
@@ -113,6 +125,42 @@ public sealed class RequestRouter
                 $"loaded=[{string.Join(',', source.LoadedContainers)}]");
         }
         return Success(id, new { sources });
+    }
+
+    private async Task<string> HandleInventoryContainersAsync(string id, JsonElement parameters)
+    {
+        if (parameters.EnumerateObject().Any())
+            return Error(id, "invalid_params", "inventory.containers does not accept parameters.");
+        var directory = await framework.RunOnFrameworkThread(inventory.GetContainers).ConfigureAwait(false);
+        log.Information(
+            $"[InventoryRequest] id={id} method=inventory.containers " +
+            $"revision={directory.Revision} containers={directory.Containers.Length}");
+        foreach (var container in directory.Containers)
+        {
+            log.Information(
+                $"[InventoryContainer] id={container.ContainerId} kind={container.Kind} " +
+                $"availability={container.Availability} slots={container.OccupiedSlots}/{container.Capacity?.ToString() ?? "?"} " +
+                $"quantity={container.TotalQuantity} revision={container.Revision}");
+        }
+        return Success(id, directory);
+    }
+
+    private async Task<string> HandleInventoryContainerAsync(string id, JsonElement parameters)
+    {
+        if (!parameters.TryGetProperty("containerId", out var containerIdElement) ||
+            containerIdElement.ValueKind != JsonValueKind.String)
+            return Error(id, "invalid_params", "containerId must be a string.");
+        var containerId = containerIdElement.GetString();
+        if (string.IsNullOrWhiteSpace(containerId) || containerId.Length > 128)
+            return Error(id, "invalid_params", "containerId must contain between 1 and 128 characters.");
+
+        var container = await framework
+            .RunOnFrameworkThread(() => inventory.GetContainer(containerId))
+            .ConfigureAwait(false);
+        log.Information(
+            $"[InventoryRequest] id={id} method=inventory.container container={container.ContainerId} " +
+            $"availability={container.Availability} items={container.Items.Length} revision={container.Revision}");
+        return Success(id, new { container });
     }
 
     private static string Success(string id, object result)

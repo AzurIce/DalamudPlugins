@@ -11,6 +11,7 @@
 | Token 认证 | 已实现 |
 | 服务端事件推送 | 已实现 |
 | 客户端请求与服务端响应 | 已实现 |
+| 物品容器目录、内容和变化通知 | 已实现 |
 | 事件订阅和过滤 | 尚未实现；当前连接会收到所有事件 |
 
 本文使用以下状态标记：
@@ -23,17 +24,17 @@
 ### 2.1 WebSocket 地址
 
 ```text
-ws://127.0.0.1:<port>/v1/events?token=<token>
+ws://<listen-address>:<port>/v1/events?token=<token>
 ```
 
 - 默认端口为 `51398`。
-- 服务只监听 IPv4 loopback 地址 `127.0.0.1`，不能从其他主机连接。
+- 默认监听 IPv4 loopback 地址 `127.0.0.1`。用户可在插件设置中改为任意 IPv4 或 IPv6 地址，包括局域网地址以及 `0.0.0.0`、`::` 通配地址。
 - `<token>` 是插件首次运行时生成的 24 字节随机值，以 48 个小写十六进制字符表示。
 - Token 属于敏感凭据。客户端不得记录、上传或向其他进程无必要地暴露它。
 - `/xivbridge token` 会生成新 Token、保存配置并断开现有客户端。
 - 路径或 Token 不正确时，握手返回 HTTP `401 Unauthorized`。
 
-游戏内执行 `/xivbridge` 或 `/xivbridge status`，可在 `/xllog` 中查看完整连接地址。
+游戏内执行 `/xivbridge` 可打开设置并复制完整连接地址；执行 `/xivbridge status` 可在 `/xllog` 中查看该地址。
 
 ### 2.2 数据格式
 
@@ -49,7 +50,7 @@ ws://127.0.0.1:<port>/v1/events?token=<token>
 - 事件名使用小写的 `<domain>.<name>` 格式，例如 `fishing.bite`。
 - C# 枚举序列化为 `camelCase` 字符串，而不是整数，例如 `FishingState.CastingOut` 表示为 `"castingOut"`。
 - 时间戳使用 ISO 8601/RFC 3339 格式的 UTC `DateTimeOffset`。
-- 除非字段定义明确写明可空，否则字段不会为 `null`。
+- 除非字段定义明确写明可空，否则字段不会为 `null`；已定义的可空字段会显式序列化为 JSON `null`，不会因事件或响应 envelope 不同而省略。
 - 客户端应忽略未知 JSON 字段和未知事件，以便兼容同一协议版本内的扩展。
 
 ## 4. 事件消息
@@ -212,6 +213,18 @@ EventFramework.Instance()
 
 插件每秒最多复查 64 项，因此大量监视项的事件可能延迟。客户端连接或重连后仍应主动调用 `collection.item-status` 获取权威快照，不应只依赖事件历史。
 
+### 4.13 `inventory.containers.changed`
+
+当前角色可枚举的逻辑物品容器目录发生变化时发布。新增或移除雇员缓存、容器在 `live`、`cached`、`notLoaded` 之间切换，以及容器容量变化均属于目录变化。事件的 `data` 与 `inventory.containers` 成功结果相同，包含完整的新目录。
+
+登出时，如果插件此前持有非空目录，会发布一次空目录。客户端也必须响应 `session.logout` 并清除角色作用域的内存快照。
+
+### 4.14 `inventory.container.changed`
+
+某个逻辑物品容器的可用性或内容发生变化时发布。登录后的首次扫描也会为每个可枚举容器发布一次。`data` 是 5.7 节定义的完整容器快照，而不是增量补丁。
+
+同一容器的 `revision` 单调增加。客户端只有在新快照的 `revision` 不小于当前快照时才能覆盖现有内容。事件不提供历史重放；连接后仍应先调用 `inventory.containers`，并按需调用 `inventory.container` 建立基线。
+
 ## 5. 请求与响应协议
 
 只读查询复用同一个 WebSocket 连接。请求可以并发发送，响应通过 `id` 与请求关联；事件可能穿插在响应之间。
@@ -265,6 +278,7 @@ EventFramework.Instance()
 | `invalid_params` | 参数缺失、类型错误或超出允许范围。 |
 | `not_logged_in` | 查询需要有效的登录角色。 |
 | `not_ready` | 游戏数据结构暂时不可读取，例如区域切换期间。 |
+| `container_not_found` | `inventory.container` 指定的容器不存在于当前角色目录中。 |
 | `internal_error` | 插件处理请求时发生未预期错误。 |
 
 ### 5.4 `collection.item-status`
@@ -321,12 +335,144 @@ EventFramework.Instance()
 
 成功结果的 `result.sources` 是 `collection.source.changed` 数据对象的数组。未登录返回 `not_logged_in`；角色状态未加载完成返回 `not_ready`。
 
+### 5.6 `inventory.containers`
+
+返回当前角色可枚举的逻辑物品容器目录，不接受参数。逻辑容器统一覆盖实时 `InventoryManager` 容器和游戏 `ItemFinderModule` 本地缓存；收藏柜和投影台也按逻辑容器表示。
+
+```json
+{
+  "id": "inventory-directory-1",
+  "method": "inventory.containers",
+  "params": {}
+}
+```
+
+成功结果：
+
+```json
+{
+  "id": "inventory-directory-1",
+  "result": {
+    "revision": 42,
+    "containers": [
+      {
+        "containerId": "inventory:1",
+        "kind": "inventory",
+        "category": null,
+        "ownerId": null,
+        "index": 1,
+        "availability": "live",
+        "capacity": 35,
+        "occupiedSlots": 18,
+        "totalQuantity": 74,
+        "revision": 42
+      }
+    ]
+  }
+}
+```
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `revision` | integer | 当前角色本次登录期间的全局库存目录修订号。 |
+| `containers` | object[] | 当前可枚举容器的完整列表，按 `containerId` 排序。 |
+| `containerId` | string | 本次登录期间稳定的容器标识，用于 `inventory.container`。 |
+| `kind` | string | 容器种类，见下表。 |
+| `category` | string/null | 同类容器的细分类；当前用于兵装库部位。 |
+| `ownerId` | string/null | 所属逻辑实体；当前仅用于雇员，值为本次登录期间有效的匿名 `retainer:N`。 |
+| `index` | integer/null | 同类分页编号，例如背包第 1 页或鞍囊第 2 页。 |
+| `availability` | string | `live`、`cached` 或 `notLoaded`。 |
+| `capacity` | integer/null | 可确认的逻辑槽位容量；未知时为 `null`。 |
+| `occupiedSlots` | integer | 当前快照中非空逻辑槽位数。 |
+| `totalQuantity` | integer | 当前快照中所有条目的 `quantity` 总和。 |
+| `revision` | integer | 该容器内容最后一次变化时的全局修订号。 |
+
+`availability` 语义：
+
+| 值 | 含义 |
+| --- | --- |
+| `live` | 数据来自当前已加载的客户端容器，随游戏内变化更新。 |
+| `cached` | 数据来自游戏自己的 `ItemFinderModule` 角色本地缓存，可能是上次访问时的状态。 |
+| `notLoaded` | 知道逻辑容器存在，但当前没有可报告的内容；不得解释为空容器。 |
+
+当前 `kind`：
+
+| `kind` | 含义 |
+| --- | --- |
+| `inventory` | 四页角色背包。 |
+| `equipped` | 当前装备。 |
+| `armoury` | 兵装库；`category` 为 `mainHand`、`offHand`、`head`、`body`、`hands`、`waist`、`legs`、`feet`、`earrings`、`necklace`、`bracelets`、`rings` 或 `soulCrystal`。 |
+| `currency` | 客户端物品型货币容器。 |
+| `crystals` | 水晶容器。 |
+| `keyItems` | 任务关键道具容器。 |
+| `saddlebag` | 普通陆行鸟鞍囊页。 |
+| `premiumSaddlebag` | 高级陆行鸟鞍囊页。 |
+| `retainerInventory` | 某名雇员的背包；缓存中合并为一个逻辑容器。 |
+| `retainerEquipped` | 某名雇员的装备。 |
+| `retainerMarket` | 当前访问雇员的出售栏；仅在实时加载时出现。 |
+| `retainerCrystals` | 当前访问雇员的水晶；仅在实时加载时出现。 |
+| `cabinet` | 收藏柜。 |
+| `glamourDresser` | 投影台。 |
+
+雇员 `ownerId` 和包含它的 `containerId` 是角色本次登录期间的匿名标识，登出后失效，不能持久化为跨登录身份。容器目录不暴露角色名、雇员名或底层服务器 Content ID。
+
+未登录返回 `not_logged_in`；角色状态未加载完成返回 `not_ready`。
+
+### 5.7 `inventory.container`
+
+按 `containerId` 返回完整容器快照。
+
+```json
+{
+  "id": "inventory-container-1",
+  "method": "inventory.container",
+  "params": { "containerId": "inventory:1" }
+}
+```
+
+成功结果：
+
+```json
+{
+  "id": "inventory-container-1",
+  "result": {
+    "container": {
+      "containerId": "inventory:1",
+      "kind": "inventory",
+      "category": null,
+      "ownerId": null,
+      "index": 1,
+      "availability": "live",
+      "capacity": 35,
+      "occupiedSlots": 2,
+      "totalQuantity": 15,
+      "revision": 42,
+      "items": [
+        { "slot": 0, "itemId": 41524, "quantity": 1, "hq": false },
+        { "slot": 7, "itemId": 2, "quantity": 14, "hq": false }
+      ]
+    }
+  }
+}
+```
+
+容器对象包含 5.6 节描述符的全部字段，另有 `items`：
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `slot` | integer | 容器内逻辑槽位。实时容器对应游戏槽位；合并雇员缓存、收藏柜等特殊容器使用稳定的容器内逻辑编号。 |
+| `itemId` | integer | 规范化后的基础 Item Row ID；HQ 编码不保留在 ID 中。 |
+| `quantity` | integer | 该逻辑槽位中的数量，至少为 `1`。 |
+| `hq` | boolean | 是否为 HQ 条目；不适用的特殊容器固定为 `false`。 |
+
+`items` 按 `slot` 升序排列。`notLoaded` 快照的空 `items` 仅表示没有可报告数据，不表示玩家没有物品。请求不存在或已经失效的 `containerId` 返回 `container_not_found`。
+
 ## 6. 安全与只读边界
 
 - 当前及计划中的 API 面向只读数据获取和事件通知。
-- 默认且当前强制只监听 `127.0.0.1`。
+- 默认监听 `127.0.0.1`；用户可显式配置局域网、公网或通配监听地址。
 - Token 用于阻止本机其他网页或进程在不知道凭据时直接连接，但它不是用户身份系统。
-- 未来若允许非 loopback 监听，必须先单独设计传输加密、来源限制和更严格的认证，不能只复用当前明文 Token。
+- 非 loopback 监听仍使用明文 WebSocket 和相同的 Token 认证；部署者负责网络边界、防火墙和 Token 保密。
 - 对角色名、聊天内容、好友、队伍成员等隐私数据的新增暴露，必须显式记录字段和隐私影响，不得作为无关事件的附带字段。
 
 ## 7. 版本与兼容性

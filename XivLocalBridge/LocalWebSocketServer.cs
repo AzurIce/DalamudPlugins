@@ -36,7 +36,8 @@ public sealed class LocalWebSocketServer : IDisposable
 
     public bool IsRunning => listener != null;
     public int ClientCount => clients.Count;
-    public string Url => $"ws://127.0.0.1:{configuration.Port}/v1/events?token={configuration.Token}";
+    public string ListenAddress => NormalizeListenAddress(configuration.ListenAddress);
+    public string Url => $"ws://{FormatHostForUrl(ListenAddress)}:{configuration.Port}/v1/events?token={configuration.Token}";
 
     public void EnsureDesiredState()
     {
@@ -49,7 +50,9 @@ public sealed class LocalWebSocketServer : IDisposable
         try
         {
             configuration.Port = Math.Clamp(configuration.Port, 1024, 65535);
-            listener = new TcpListener(IPAddress.Loopback, configuration.Port);
+            var address = ParseListenAddress(configuration.ListenAddress);
+            configuration.ListenAddress = address.ToString();
+            listener = new TcpListener(address, configuration.Port);
             listener.Start();
             cancellation = new CancellationTokenSource();
             acceptTask = Task.Run(() => AcceptLoopAsync(listener, cancellation.Token));
@@ -81,6 +84,41 @@ public sealed class LocalWebSocketServer : IDisposable
         foreach (var session in clients.Values) session.Dispose();
         clients.Clear();
     }
+
+    public void Restart()
+    {
+        Stop();
+        EnsureDesiredState();
+    }
+
+    public static bool TryNormalizeListenAddress(string? address, out string normalized)
+    {
+        if (string.Equals(address?.Trim(), "localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = IPAddress.Loopback.ToString();
+            return true;
+        }
+
+        if (IPAddress.TryParse(address?.Trim(), out var parsed))
+        {
+            normalized = parsed.ToString();
+            return true;
+        }
+
+        normalized = IPAddress.Loopback.ToString();
+        return false;
+    }
+
+    private static IPAddress ParseListenAddress(string? address)
+    {
+        return TryNormalizeListenAddress(address, out var normalized)
+            ? IPAddress.Parse(normalized)
+            : IPAddress.Loopback;
+    }
+
+    private static string NormalizeListenAddress(string? address) => ParseListenAddress(address).ToString();
+
+    private static string FormatHostForUrl(string host) => host.Contains(':') ? $"[{host}]" : host;
 
     private void EnsureToken()
     {

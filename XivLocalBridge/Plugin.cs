@@ -1,5 +1,6 @@
 using Dalamud.Game.Command;
 using Dalamud.IoC;
+using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using System;
@@ -21,21 +22,32 @@ public sealed class Plugin : IDalamudPlugin
     private readonly EventHub events = new();
     private readonly GameEventSource gameEvents;
     private readonly FishingEventSource fishingEvents;
+    private readonly InventoryService inventoryService;
     private readonly CollectionService collectionService;
     private readonly LocalWebSocketServer server;
+    private readonly WindowSystem windowSystem = new("XivLocalBridge");
+    private readonly SettingsWindow settingsWindow;
+
+    internal Configuration Configuration => configuration;
+    internal LocalWebSocketServer Server => server;
 
     public Plugin()
     {
         configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        inventoryService = new InventoryService(Framework, ClientState, DataManager, Log, events);
         collectionService = new CollectionService(Framework, ClientState, DataManager, Log, events);
-        var requests = new RequestRouter(Framework, Log, collectionService);
+        var requests = new RequestRouter(Framework, Log, collectionService, inventoryService);
         server = new LocalWebSocketServer(configuration, Log, events, requests);
         gameEvents = new GameEventSource(ClientState, Condition, events);
         fishingEvents = new FishingEventSource(Framework, ClientState, Log, events);
+        settingsWindow = new SettingsWindow(this);
+        windowSystem.AddWindow(settingsWindow);
+        PluginInterface.UiBuilder.Draw += windowSystem.Draw;
+        PluginInterface.UiBuilder.OpenConfigUi += OpenSettings;
         server.EnsureDesiredState();
         CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "status | on | off | token | test",
+            HelpMessage = "打开设置 | status | on | off | token | test",
         });
     }
 
@@ -43,6 +55,11 @@ public sealed class Plugin : IDalamudPlugin
     {
         switch (arguments.Trim().ToLowerInvariant())
         {
+            case "":
+            case "config":
+            case "settings":
+                OpenSettings();
+                break;
             case "on":
                 configuration.Enabled = true;
                 configuration.Save();
@@ -67,12 +84,18 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
+    private void OpenSettings() => settingsWindow.IsOpen = true;
+
     public void Dispose()
     {
         CommandManager.RemoveHandler(CommandName);
+        PluginInterface.UiBuilder.Draw -= windowSystem.Draw;
+        PluginInterface.UiBuilder.OpenConfigUi -= OpenSettings;
+        windowSystem.RemoveAllWindows();
         gameEvents.Dispose();
         fishingEvents.Dispose();
         collectionService.Dispose();
+        inventoryService.Dispose();
         server.Dispose();
     }
 }
