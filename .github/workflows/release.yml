@@ -1,6 +1,9 @@
 name: Release Plugins
 
 on:
+  push:
+    tags:
+      - "*-v*"
   workflow_dispatch:
     inputs:
       plugin:
@@ -25,7 +28,7 @@ env:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: windows-2022
     permissions:
       contents: write
@@ -33,6 +36,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Validate tagged commit
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) {
+            throw "Release tags must point to a commit contained in main."
+          }
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
@@ -70,7 +84,14 @@ jobs:
       - name: Build
         run: dotnet build DalamudPlugins.sln --configuration Release --no-restore
 
-      - name: Create plugin releases
+      - name: Create release from pushed tag
+        if: github.event_name == 'push'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/release_plugins.py --tag "${{ github.ref_name }}"
+
+      - name: Create manually selected releases
+        if: github.event_name == 'workflow_dispatch'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python scripts/release_plugins.py --plugin "${{ inputs.plugin }}"

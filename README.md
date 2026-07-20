@@ -25,11 +25,10 @@ under the corresponding project's `bin/x64/Release/<InternalName>/` directory.
 
 ## Releases
 
-Each plugin is published independently from the `Release Plugins` GitHub
-Actions workflow. Before publishing, increment the four-part `<Version>` in the
-plugin project and optionally add a `Changelog` field to its plugin manifest.
-The workflow builds all projects, validates the selected packages, and creates
-tags in the following format:
+Each plugin is published independently by pushing a release tag. Before
+publishing, increment the four-part `<Version>` in the plugin project and
+optionally add a `Changelog` field to its plugin manifest. Tags use the
+following format and must point to a commit contained in `main`:
 
 ```text
 GilTracker-v0.0.0.1
@@ -38,10 +37,18 @@ TouchPad-v0.0.0.1
 ApiBridge-v0.2.0.0
 ```
 
-Select `All` when bootstrapping the repository or intentionally publishing all
-current plugin versions. Existing published versions cannot be overwritten.
-Interrupted runs leave draft releases that a later run can safely replace and
-publish.
+For example:
+
+```text
+git tag -a ApiBridge-v0.2.0.1 -m "ApiBridge 0.2.0.1"
+git push origin ApiBridge-v0.2.0.1
+```
+
+The `Release Plugins` workflow builds the repository, verifies that the pushed
+tag matches the packaged manifest, creates the GitHub Release, and updates the
+custom repository. Its manual trigger remains available for recovery and for
+bootstrapping all plugins with `All`. Existing published versions cannot be
+overwritten.
 
 ## Custom Repository
 

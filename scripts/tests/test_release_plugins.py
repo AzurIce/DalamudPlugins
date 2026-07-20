@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from plugin_repo import RepoError  # noqa: E402
-from release_plugins import prepare_plans, selected_plugins  # noqa: E402
+from release_plugins import plugin_from_tag, prepare_plans, selected_plugins  # noqa: E402
 
 
 def write_package(root: Path, version: str) -> None:
@@ -47,6 +47,14 @@ def catalog() -> dict:
 class ReleasePluginTests(unittest.TestCase):
     def test_all_selects_catalog_plugins(self) -> None:
         self.assertEqual("Example", selected_plugins(catalog(), "All")[0]["internalName"])
+
+    def test_plugin_from_tag_selects_catalog_plugin(self) -> None:
+        plugin = plugin_from_tag(catalog(), "Example-v1.2.3.4")
+        self.assertEqual("Example", plugin["internalName"])
+
+    def test_plugin_from_tag_rejects_invalid_version(self) -> None:
+        with self.assertRaises(RepoError):
+            plugin_from_tag(catalog(), "Example-v1.2.3")
 
     def test_prepare_plans_reads_built_package(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

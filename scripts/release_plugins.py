@@ -107,6 +107,25 @@ def selected_plugins(catalog: dict[str, Any], selection: str) -> list[dict[str, 
     return [find_plugin(catalog, selection)]
 
 
+def plugin_from_tag(catalog: dict[str, Any], tag: str) -> dict[str, Any]:
+    matches: list[dict[str, Any]] = []
+    for plugin in catalog["plugins"]:
+        prefix = f"{plugin['internalName']}-v"
+        if not tag.startswith(prefix):
+            continue
+        try:
+            parse_version(tag[len(prefix) :])
+        except RepoError:
+            continue
+        matches.append(plugin)
+    if len(matches) != 1:
+        raise RepoError(
+            f"Tag '{tag}' must match exactly one catalog plugin using "
+            "<InternalName>-v<major.minor.build.revision>."
+        )
+    return matches[0]
+
+
 def prepare_plans(
     root: Path,
     catalog: dict[str, Any],
@@ -188,7 +207,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Publish one or more Dalamud plugins.")
     parser.add_argument("--catalog", type=Path, default=Path("repo/plugins.json"))
     parser.add_argument("--root", type=Path, default=Path.cwd())
-    parser.add_argument("--plugin", required=True, help="InternalName or 'All'.")
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--plugin", help="InternalName or 'All'.")
+    selection.add_argument("--tag", help="Release tag in <InternalName>-v<version> format.")
     parser.add_argument("--target", default=os.environ.get("GITHUB_SHA", "main"))
     parser.add_argument("--dry-run", action="store_true")
     return parser
@@ -203,7 +224,15 @@ def main() -> int:
             raise RepoError("GITHUB_TOKEN is required to publish releases.")
         client = ReleaseClient(token)
         releases = client.list_releases(catalog["repository"])
-        plans = prepare_plans(args.root.resolve(), catalog, args.plugin, releases)
+        selection = args.plugin
+        if args.tag:
+            selection = plugin_from_tag(catalog, args.tag)["internalName"]
+        plans = prepare_plans(args.root.resolve(), catalog, selection, releases)
+        if args.tag and (len(plans) != 1 or plans[0].tag != args.tag):
+            packaged_tag = plans[0].tag if plans else "<none>"
+            raise RepoError(
+                f"Pushed tag '{args.tag}' does not match packaged release '{packaged_tag}'."
+            )
         for plan in plans:
             print(f"{plan.tag}: {plan.package_path}")
         if not args.dry_run:
