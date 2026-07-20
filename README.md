@@ -22,3 +22,41 @@ dotnet build DalamudPlugins.sln --configuration Release --no-restore
 
 Release builds use DalamudPackager and place each installable `latest.zip`
 under the corresponding project's `bin/x64/Release/<InternalName>/` directory.
+
+## Releases
+
+Each plugin is published independently from the `Release Plugins` GitHub
+Actions workflow. Before publishing, increment the four-part `<Version>` in the
+plugin project and optionally add a `Changelog` field to its plugin manifest.
+The workflow builds all projects, validates the selected packages, and creates
+tags in the following format:
+
+```text
+GilTracker-v0.0.0.1
+EorzeaShot-v0.1.0.0
+TouchPad-v0.0.0.1
+ApiBridge-v0.2.0.0
+```
+
+Select `All` when bootstrapping the repository or intentionally publishing all
+current plugin versions. Existing published versions cannot be overwritten.
+Interrupted runs leave draft releases that a later run can safely replace and
+publish.
+
+## Custom Repository
+
+Published releases are converted into a Dalamud third-party repository at:
+
+```text
+https://azurice.github.io/DalamudPlugins/repo.json
+```
+
+The publication allowlist is maintained in `repo/plugins.json`. The repository
+generator downloads each release's real `latest.zip`, reads its packaged
+manifest, and adds the release URLs, timestamp, and download count. Generated
+files are deployed directly to GitHub Pages and are not committed to `main`.
+
+Before the first deployment, configure the repository's Pages build source as
+`GitHub Actions` under **Settings > Pages**. The `Publish Plugin Repository`
+workflow can then be run manually, is called after releases, and also rebuilds
+the repository daily.
