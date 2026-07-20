@@ -1,0 +1,8 @@
+.vs/
+.idea/
+.direnv/
+**/bin/
+**/obj/
+*.user
+*.suo
+*.nupkg

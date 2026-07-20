@@ -1,8 +1,0 @@
-{
-  "Author": "AzurIce",
-  "Name": "XIV Local Bridge",
-  "Punchline": "A local WebSocket bridge for FFXIV events and read-only data.",
-  "Description": "Publishes structured game events and provides read-only game data through an authenticated local WebSocket endpoint. Use /xivbridge for status and controls.",
-  "ApplicableVersion": "any",
-  "Tags": ["events", "websocket", "integration", "fishing"]
-}

@@ -1,0 +1,14 @@
+<Project>
+  <PropertyGroup>
+    <Author>AzurIce</Author>
+    <Company>AzurIce</Company>
+    <RepositoryUrl>https://github.com/AzurIce/DalamudPlugins</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/AzurIce/DalamudPlugins</PackageProjectUrl>
+    <RepositoryType>git</RepositoryType>
+    <IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows')) and '$(DALAMUD_HOME)' == '' and Exists('$(APPDATA)\XIVLauncherCN\addon\Hooks\dev\Dalamud.dll')">
+    <DalamudLibPath>$(APPDATA)\XIVLauncherCN\addon\Hooks\dev\</DalamudLibPath>
+    <AssemblySearchPaths>$(AssemblySearchPaths);$(DalamudLibPath)</AssemblySearchPaths>
+  </PropertyGroup>
+
+  <Target Name="ValidateDalamudLibPath" BeforeTargets="ResolveAssemblyReferences">
+    <Error
+      Condition="!Exists('$(DalamudLibPath)Dalamud.dll')"
+      Text="Dalamud.dll was not found at '$(DalamudLibPath)'. Install Dalamud dev files or set DALAMUD_HOME." />
+  </Target>
+</Project>

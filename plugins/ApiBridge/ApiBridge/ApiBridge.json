@@ -1,0 +1,8 @@
+{
+  "Author": "AzurIce",
+  "Name": "API Bridge",
+  "Punchline": "A WebSocket API for game data queries and structured events.",
+  "Description": "Provides authenticated WebSocket access to structured game events and read-only data queries. Use /apibridge for settings and controls.",
+  "ApplicableVersion": "any",
+  "Tags": ["events", "websocket", "integration", "fishing"]
+}

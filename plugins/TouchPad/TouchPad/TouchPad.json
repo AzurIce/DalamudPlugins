@@ -1,0 +1,14 @@
+{
+  "Author": "AzurIce",
+  "Name": "TouchPad",
+  "Punchline": "Native-like touchpad gesture support for camera control.",
+  "Description": "Adds smooth two-finger touchpad gestures for camera yaw and pitch, with configurable sensitivity and independent axis inversion.",
+  "ApplicableVersion": "any",
+  "Tags": [
+    "touchpad",
+    "gestures",
+    "camera",
+    "input",
+    "scroll"
+  ]
+}
