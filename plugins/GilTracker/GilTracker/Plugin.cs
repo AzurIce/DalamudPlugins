@@ -8,6 +8,7 @@ using Dalamud.Game.Inventory;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
+using FFXIVClientStructs.FFXIV.Client.Game;
 using GilTracker.Sources;
 using GilTracker.Windows;
 
@@ -50,6 +51,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi += ToggleMainUi;
 
         GameInventory.InventoryChangedRaw += OnInventoryChangedRaw;
+        ClientState.Login += OnLogin;
 
         SourceManager.Register(new RetainerSource());
         SourceManager.Register(new QuestSource(AddonLifecycle));
@@ -58,11 +60,17 @@ public sealed class Plugin : IDalamudPlugin
 
         AddonLifecycle.RegisterListener(AddonEvent.PostSetup, OnAnyAddonOpen);
         AddonLifecycle.RegisterListener(AddonEvent.PreFinalize, OnAnyAddonClose);
+
+        if (ClientState.IsLoggedIn)
+        {
+            CheckUnknownDelta("plugin load");
+        }
     }
 
     public void Dispose()
     {
         GameInventory.InventoryChangedRaw -= OnInventoryChangedRaw;
+        ClientState.Login -= OnLogin;
         AddonLifecycle.UnregisterListener(AddonEvent.PostSetup, OnAnyAddonOpen);
         AddonLifecycle.UnregisterListener(AddonEvent.PreFinalize, OnAnyAddonClose);
         SourceManager.Dispose();
@@ -75,6 +83,16 @@ public sealed class Plugin : IDalamudPlugin
         MainWindow.Dispose();
 
         CommandManager.RemoveHandler(CommandName);
+
+        if (ClientState.IsLoggedIn)
+        {
+            var currentGil = GetCurrentGil();
+            if (currentGil != 0)
+            {
+                Configuration.LastKnownGil = (int)currentGil;
+                Configuration.Save();
+            }
+        }
     }
 
     private void OnInventoryChangedRaw(System.Collections.Generic.IReadOnlyCollection<InventoryEventArgs> events)
@@ -94,6 +112,26 @@ public sealed class Plugin : IDalamudPlugin
             if (args.Item.ContainerType != GameInventoryType.Currency || args.Item.ItemId != 1) continue;
             if (args is not InventoryItemChangedArgs changed) continue;
 
+            if (Configuration.LastKnownGil == -1)
+            {
+                Configuration.LastKnownGil = changed.OldItemState.Quantity;
+            }
+            else if (changed.OldItemState.Quantity != Configuration.LastKnownGil)
+            {
+                var unknownDelta = changed.OldItemState.Quantity - Configuration.LastKnownGil;
+                var unknownRecord = new GilRecord
+                {
+                    Time = DateTime.Now,
+                    Delta = unknownDelta,
+                    Total = changed.OldItemState.Quantity,
+                    Note = "unknown",
+                };
+                GilStorage.Append(unknownRecord);
+                MainWindow.AddRecord(unknownRecord);
+                Log.Information($"[GilTracker] unknown delta detected: {unknownDelta:+#;-#;0} total={changed.OldItemState.Quantity}");
+                Configuration.LastKnownGil = changed.OldItemState.Quantity;
+            }
+
             var delta = changed.Item.Quantity - changed.OldItemState.Quantity;
             if (delta == 0) continue;
 
@@ -109,7 +147,53 @@ public sealed class Plugin : IDalamudPlugin
             GilStorage.Append(record);
             MainWindow.AddRecord(record);
             Log.Information($"[GilTracker] delta={delta:+#;-#;0} total={changed.Item.Quantity} source={source ?? "未知"}");
+            Configuration.LastKnownGil = changed.Item.Quantity;
         }
+    }
+
+    private unsafe void OnLogin()
+    {
+        if (!ClientState.IsLoggedIn) return;
+        CheckUnknownDelta("login");
+    }
+
+    private void CheckUnknownDelta(string context)
+    {
+        var currentGil = GetCurrentGil();
+        if (currentGil == 0) return;
+
+        if (Configuration.LastKnownGil != -1 && currentGil != Configuration.LastKnownGil)
+        {
+            var unknownDelta = (int)currentGil - Configuration.LastKnownGil;
+            var unknownRecord = new GilRecord
+            {
+                Time = DateTime.Now,
+                Delta = unknownDelta,
+                Total = (int)currentGil,
+                Note = "unknown",
+            };
+            GilStorage.Append(unknownRecord);
+            MainWindow.AddRecord(unknownRecord);
+            Log.Information($"[GilTracker] unknown delta detected at {context}: {unknownDelta:+#;-#;0} total={currentGil}");
+        }
+
+        Configuration.LastKnownGil = (int)currentGil;
+        Configuration.Save();
+    }
+
+    private unsafe uint GetCurrentGil()
+    {
+        try
+        {
+            var inventoryManager = InventoryManager.Instance();
+            if (inventoryManager == null) return 0;
+            return inventoryManager->GetGil();
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[GilTracker] Failed to get current gil: {ex.Message}");
+        }
+        return 0;
     }
 
     private void OnAnyAddonOpen(AddonEvent type, AddonArgs args)

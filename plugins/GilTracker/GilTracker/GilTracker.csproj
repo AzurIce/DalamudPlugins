@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Project Sdk="Dalamud.NET.Sdk/14.0.2">
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
     <DalamudLibPath>C:\Users\xiaob\AppData\Roaming\XIVLauncherCN\addon\Hooks\dev\</DalamudLibPath>
+    <AssemblySearchPaths>$(AssemblySearchPaths);$(DalamudLibPath)</AssemblySearchPaths>
     <AssemblyName>GilTracker</AssemblyName>
     <RootNamespace>GilTracker</RootNamespace>
     <Version>0.0.0.1</Version>

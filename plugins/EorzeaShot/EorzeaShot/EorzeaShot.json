@@ -1,0 +1,16 @@
+{
+  "Author": "xiaob",
+  "Name": "EorzeaShot",
+  "InternalName": "EorzeaShot",
+  "AssemblyVersion": "0.1.0.0",
+  "Punchline": "为游戏截图无损写入 EXIF 与艾欧泽亚 XMP 元数据",
+  "Description": "通过游戏原生截图回调精确关联 PNG/JPEG，并嵌入 EXIF、相机、集体动作语义字段与全量设置快照。命令：/eorzeashot",
+  "ApplicableVersion": "any",
+  "Tags": ["screenshot", "exif", "xmp", "metadata"],
+  "DalamudApiLevel": 15,
+  "LoadRequiredState": 0,
+  "LoadSync": false,
+  "CanUnloadAsync": false,
+  "LoadPriority": 0,
+  "AcceptsFeedback": false
+}
