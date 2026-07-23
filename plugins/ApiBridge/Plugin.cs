@@ -4,6 +4,7 @@ using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using System;
+using System.IO;
 
 namespace ApiBridge;
 
@@ -15,6 +16,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IClientState ClientState { get; private set; } = null!;
     [PluginService] internal static ICondition Condition { get; private set; } = null!;
     [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
+    [PluginService] internal static IGameInteropProvider GameInteropProvider { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
     private const string CommandName = "/apibridge";
@@ -22,6 +24,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly Configuration configuration;
     private readonly EventHub events = new();
     private readonly GameEventSource gameEvents;
+    private readonly FishingDiagnosticLog fishingDiagnostics;
+    private readonly FishingNetworkProbe fishingNetworkProbe;
     private readonly FishingEventSource fishingEvents;
     private readonly InventoryService inventoryService;
     private readonly CollectionService collectionService;
@@ -40,7 +44,18 @@ public sealed class Plugin : IDalamudPlugin
         var requests = new RequestRouter(Framework, Log, collectionService, inventoryService);
         server = new LocalWebSocketServer(configuration, Log, events, requests);
         gameEvents = new GameEventSource(ClientState, Condition, events);
-        fishingEvents = new FishingEventSource(Framework, ClientState, Log, events);
+        fishingDiagnostics = new FishingDiagnosticLog(
+            Path.Combine(PluginInterface.GetPluginConfigDirectory(), "fishing-diagnostic.jsonl"),
+            Log);
+        fishingNetworkProbe = new FishingNetworkProbe(GameInteropProvider, Log, fishingDiagnostics);
+        fishingEvents = new FishingEventSource(
+            Framework,
+            ClientState,
+            GameInteropProvider,
+            fishingNetworkProbe,
+            fishingDiagnostics,
+            Log,
+            events);
         settingsWindow = new SettingsWindow(this);
         windowSystem.AddWindow(settingsWindow);
         PluginInterface.UiBuilder.Draw += windowSystem.Draw;
@@ -48,7 +63,7 @@ public sealed class Plugin : IDalamudPlugin
         server.EnsureDesiredState();
         CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "打开设置 | status | on | off | token | test",
+            HelpMessage = "打开设置 | status | on | off | token | test | fishing-log",
         });
         CommandManager.AddHandler(LegacyCommandName, new CommandInfo(OnCommand)
         {
@@ -83,6 +98,14 @@ public sealed class Plugin : IDalamudPlugin
             case "test":
                 events.Publish("bridge.test", new { message = "hello", source = "command" });
                 break;
+            case "fishing-log":
+                Log.Information(
+                    $"[ApiBridge] Fishing diagnostic log: {fishingDiagnostics.Path} " +
+                    $"(writer={fishingDiagnostics.IsAvailable}, probe={fishingNetworkProbe.IsAvailable}, " +
+                    $"gameVersion={fishingNetworkProbe.GameVersion ?? "unknown"}, opcode={fishingNetworkProbe.Opcode?.ToString() ?? "none"}, " +
+                    $"ipc={fishingNetworkProbe.ObservedIpcPacketCount}, matched={fishingNetworkProbe.MatchedPacketCount}, " +
+                    $"dropped={fishingNetworkProbe.DroppedPacketCount})");
+                break;
             default:
                 Log.Information($"[ApiBridge] Running={server.IsRunning}, clients={server.ClientCount}");
                 Log.Information($"[ApiBridge] URL: {server.Url}");
@@ -101,6 +124,8 @@ public sealed class Plugin : IDalamudPlugin
         windowSystem.RemoveAllWindows();
         gameEvents.Dispose();
         fishingEvents.Dispose();
+        fishingNetworkProbe.Dispose();
+        fishingDiagnostics.Dispose();
         collectionService.Dispose();
         inventoryService.Dispose();
         server.Dispose();

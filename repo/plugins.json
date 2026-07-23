@@ -4,25 +4,25 @@
   "plugins": [
     {
       "internalName": "GilTracker",
-      "project": "plugins/GilTracker/GilTracker/GilTracker.csproj",
+      "project": "plugins/GilTracker/GilTracker.csproj",
       "repoPath": "plugins/GilTracker",
       "categoryTags": ["utility"]
     },
     {
       "internalName": "EorzeaShot",
-      "project": "plugins/EorzeaShot/EorzeaShot/EorzeaShot.csproj",
+      "project": "plugins/EorzeaShot/EorzeaShot.csproj",
       "repoPath": "plugins/EorzeaShot",
       "categoryTags": ["utility"]
     },
     {
       "internalName": "TouchPad",
-      "project": "plugins/TouchPad/TouchPad/TouchPad.csproj",
+      "project": "plugins/TouchPad/TouchPad.csproj",
       "repoPath": "plugins/TouchPad",
       "categoryTags": ["utility"]
     },
     {
       "internalName": "ApiBridge",
-      "project": "plugins/ApiBridge/ApiBridge/ApiBridge.csproj",
+      "project": "plugins/ApiBridge/ApiBridge.csproj",
       "repoPath": "plugins/ApiBridge",
       "categoryTags": ["other"]
     }

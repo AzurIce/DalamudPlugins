@@ -85,7 +85,7 @@ class PluginRepoTests(unittest.TestCase):
             "plugins": [
                 {
                     "internalName": "Example",
-                    "project": "plugins/Example/Example/Example.csproj",
+                    "project": "plugins/Example/Example.csproj",
                     "repoPath": "plugins/Example",
                     "categoryTags": ["utility"],
                 }
@@ -128,7 +128,7 @@ class PluginRepoTests(unittest.TestCase):
                         "plugins": [
                             {
                                 "internalName": "Example",
-                                "project": "plugins/Example/Example/Example.csproj",
+                                "project": "plugins/Example/Example.csproj",
                                 "repoPath": "plugins/Example",
                             }
                         ],

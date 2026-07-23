@@ -2,13 +2,15 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GilTracker", "plugins\GilTracker\GilTracker\GilTracker.csproj", "{13C812E9-0D42-4B95-8646-40EEBF30636F}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GilTracker", "plugins\GilTracker\GilTracker.csproj", "{13C812E9-0D42-4B95-8646-40EEBF30636F}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EorzeaShot", "plugins\EorzeaShot\EorzeaShot\EorzeaShot.csproj", "{8D9ED06E-9681-4D9C-A244-7DF4FE4C90A8}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EorzeaShot", "plugins\EorzeaShot\EorzeaShot.csproj", "{8D9ED06E-9681-4D9C-A244-7DF4FE4C90A8}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TouchPad", "plugins\TouchPad\TouchPad\TouchPad.csproj", "{4FEC9558-EB25-419F-B86E-51B8CFDA32B7}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TouchPad", "plugins\TouchPad\TouchPad.csproj", "{4FEC9558-EB25-419F-B86E-51B8CFDA32B7}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ApiBridge", "plugins\ApiBridge\ApiBridge\ApiBridge.csproj", "{CE88E97B-5C98-46C1-B735-06BE5E18517D}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ApiBridge", "plugins\ApiBridge\ApiBridge.csproj", "{CE88E97B-5C98-46C1-B735-06BE5E18517D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AzurIce.Dalamud.Networking", "libraries\AzurIce.Dalamud.Networking\AzurIce.Dalamud.Networking.csproj", "{D4D6FA04-1A7F-4C3A-BCB5-13BD168C0C73}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -32,6 +34,10 @@ Global
 		{CE88E97B-5C98-46C1-B735-06BE5E18517D}.Debug|x64.Build.0 = Debug|x64
 		{CE88E97B-5C98-46C1-B735-06BE5E18517D}.Release|x64.ActiveCfg = Release|x64
 		{CE88E97B-5C98-46C1-B735-06BE5E18517D}.Release|x64.Build.0 = Release|x64
+		{D4D6FA04-1A7F-4C3A-BCB5-13BD168C0C73}.Debug|x64.ActiveCfg = Debug|x64
+		{D4D6FA04-1A7F-4C3A-BCB5-13BD168C0C73}.Debug|x64.Build.0 = Debug|x64
+		{D4D6FA04-1A7F-4C3A-BCB5-13BD168C0C73}.Release|x64.ActiveCfg = Release|x64
+		{D4D6FA04-1A7F-4C3A-BCB5-13BD168C0C73}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

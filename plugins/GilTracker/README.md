@@ -10,5 +10,5 @@ Use `/gil` to open the history window and export records as CSV.
 From the monorepo root:
 
 ```text
-dotnet build plugins/GilTracker/GilTracker/GilTracker.csproj --configuration Release
+dotnet build plugins/GilTracker/GilTracker.csproj --configuration Debug
 ```

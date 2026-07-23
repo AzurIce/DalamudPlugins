@@ -9,6 +9,13 @@ Monorepo for AzurIce's Dalamud plugins.
 - [TouchPad](plugins/TouchPad)
 - [API Bridge](plugins/ApiBridge)
 
+## Libraries
+
+- [AzurIce.Dalamud.Networking](libraries/AzurIce.Dalamud.Networking) provides
+  reusable, read-only decoded Zone packet observation for Dalamud plugins. It
+  is built and packaged as a separate DLL; consumers keep version-specific
+  opcodes and game-feature parsing in their own projects.
+
 ## Building
 
 The repository targets .NET 10 and Dalamud API 15. On Windows, builds prefer

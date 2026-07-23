@@ -5,6 +5,10 @@
 This repository is the source and release monorepo for all AzurIce Dalamud
 plugins. Keep plugin source under `plugins/<InternalName>/` and use PascalCase
 for directories, projects, assemblies, namespaces, and `InternalName` values.
+Place the primary plugin `.csproj`, source manifest, lock file, and source files
+directly in `plugins/<InternalName>/`; do not add a redundant nested
+`plugins/<InternalName>/<InternalName>/` project directory. Organize larger
+source sets with purpose-named subdirectories such as `Windows/` or `Services/`.
 
 Current publication identities are:
 
@@ -28,6 +32,16 @@ remain identical.
 - Keep NuGet lock files committed and use locked restore in CI.
 - Keep each plugin's version and license in its own `.csproj`.
 - Keep generated `bin/`, `obj/`, `_site/`, and release packages out of Git.
+- For local Dalamud development, build the selected plugin with the `Debug`
+  configuration and configure Dalamud's developer plugin entry to load the DLL
+  produced by that Debug build. Use `Release` builds for repository verification
+  and release packaging, not as the normal in-game development target.
+
+Build a plugin for local Dalamud development with:
+
+```text
+dotnet build plugins/<InternalName>/<InternalName>.csproj --configuration Debug
+```
 
 Build and verify the complete repository with:
 

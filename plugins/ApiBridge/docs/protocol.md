@@ -12,6 +12,7 @@
 | 服务端事件推送 | 已实现 |
 | 客户端请求与服务端响应 | 已实现 |
 | 物品容器目录、内容和变化通知 | 已实现 |
+| 钓鱼状态、出杆、咬钩与普通鱼获事件 | 已实现；鱼获来自客户端 Catch 界面确认，能力边界见 4.15 |
 | 事件订阅和过滤 | 尚未实现；当前连接会收到所有事件 |
 
 本文使用以下状态标记：
@@ -130,6 +131,7 @@ Dalamud 发出登出通知时触发。
 | `previous` | string | 变化前的 `FishingState` camelCase 名称。 |
 | `current` | string | 变化后的 `FishingState` camelCase 名称。 |
 | `territoryId` | integer | 触发时的 Territory ID。 |
+| `castId` | integer/null | 当前出杆的插件运行期标识。插件在一次出杆中途加载或尚未观察到 `castingOut` 时为 `null`。 |
 
 该事件暴露较底层的客户端状态。FFXIVClientStructs 更新可能增加新状态，客户端必须允许未知名称。
 
@@ -142,6 +144,7 @@ Dalamud 发出登出通知时触发。
 | `previousState` | string | 进入 `castingOut` 前的 `FishingState` camelCase 名称。 |
 | `state` | string | 当前固定为 `"castingOut"`。 |
 | `territoryId` | integer | 触发时的 Territory ID。 |
+| `castId` | integer | 本次出杆在当前插件运行期内的单调递增标识；插件重载后重置。 |
 
 实现读取：
 
@@ -160,6 +163,7 @@ EventFramework.Instance()
 | `data` 字段 | 类型 | 含义 |
 | --- | --- | --- |
 | `territoryId` | integer | 触发时的 Territory ID。 |
+| `castId` | integer/null | 与本次咬钩关联的出杆标识；插件未观察到对应出杆时为 `null`。 |
 
 当前事件不包含咬钩强度、鱼种或最终是否钓起。
 
@@ -224,6 +228,26 @@ EventFramework.Instance()
 某个逻辑物品容器的可用性或内容发生变化时发布。登录后的首次扫描也会为每个可枚举容器发布一次。`data` 是 5.7 节定义的完整容器快照，而不是增量补丁。
 
 同一容器的 `revision` 单调增加。客户端只有在新快照的 `revision` 不小于当前快照时才能覆盖现有内容。事件不提供历史重放；连接后仍应先调用 `inventory.containers`，并按需调用 `inventory.container` 建立基线。
+
+### 4.15 `fishing.catch`
+
+客户端确认普通钓鱼成功并准备显示 Catch 界面时触发。当前实现观察 `AgentCatch.UpdateCatch`，不通过背包差分或本地化聊天文本推断鱼获。该事件当前不覆盖叉鱼。
+
+| `data` 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `castId` | integer/null | 与鱼获关联的出杆标识；插件未观察到对应出杆时为 `null`。 |
+| `territoryId` | integer | 触发时的 Territory ID。 |
+| `itemId` | integer | 规范化后的基础 Item Row ID。收藏品编码偏移不会保留在该值中。 |
+| `quantity` | integer | 本次鱼获数量。 |
+| `size` | integer | 游戏 Catch 界面使用的十分之一 ilm 尺寸值，例如 `446` 表示 44.6 ilm。 |
+| `large` | boolean | 游戏是否把本次鱼获标记为大尺寸。该字段不等同于 HQ。 |
+| `collectible` | boolean | 客户端 Item ID 编码是否标记本次鱼获为收藏品。 |
+| `hq` | null | 当前客户端 UI 数据源不能可靠提供 HQ；保留为显式 `null`。 |
+| `moochable` | boolean | 本次鱼获是否可用于以小钓大或以小钓大 II。 |
+| `firstTime` | boolean | 游戏是否将其标记为首次捕获。 |
+| `observation` | string | 当前固定为 `"clientUi"`，表示结果来自客户端已确认的 Catch 界面数据。 |
+
+`fishing.catch` 表示游戏已经确认一次普通钓鱼鱼获，不保证该物品在事件发送后仍存在于背包。客户端应使用 `castId` 与 `fishing.cast.started`、`fishing.bite` 关联，并允许 `castId` 为 `null`。
 
 ## 5. 请求与响应协议
 

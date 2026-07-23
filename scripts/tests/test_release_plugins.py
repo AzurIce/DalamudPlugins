@@ -16,7 +16,7 @@ from release_plugins import plugin_from_tag, prepare_plans, selected_plugins  # 
 
 
 def write_package(root: Path, version: str) -> None:
-    package_path = root / "plugins/Example/Example/bin/x64/Release/Example/latest.zip"
+    package_path = root / "plugins/Example/bin/x64/Release/Example/latest.zip"
     package_path.parent.mkdir(parents=True)
     manifest = {
         "Name": "Example",
@@ -37,7 +37,7 @@ def catalog() -> dict:
         "plugins": [
             {
                 "internalName": "Example",
-                "project": "plugins/Example/Example/Example.csproj",
+                "project": "plugins/Example/Example.csproj",
                 "repoPath": "plugins/Example",
             }
         ],

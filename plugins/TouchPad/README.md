@@ -12,5 +12,5 @@ Dalamud plugin installer.
 From the monorepo root:
 
 ```text
-dotnet build plugins/TouchPad/TouchPad/TouchPad.csproj --configuration Release
+dotnet build plugins/TouchPad/TouchPad.csproj --configuration Debug
 ```
