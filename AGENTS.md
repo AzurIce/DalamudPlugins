@@ -117,8 +117,7 @@ manifest, and adds release-only fields such as `LastUpdate`, download counts,
 and download URLs.
 
 Do not hand-edit generated `repo.json`. The `Publish Plugin Repository`
-workflow regenerates it after releases, on manual request, and on its daily
-schedule.
+workflow regenerates it after releases and on manual request.
 
 When adding a new publishable plugin, update all of the following:
 

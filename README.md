@@ -72,5 +72,5 @@ files are deployed directly to GitHub Pages and are not committed to `main`.
 
 Before the first deployment, configure the repository's Pages build source as
 `GitHub Actions` under **Settings > Pages**. The `Publish Plugin Repository`
-workflow can then be run manually, is called after releases, and also rebuilds
-the repository daily.
+workflow is then called after every release and can also be run manually to
+refresh the download counts.
