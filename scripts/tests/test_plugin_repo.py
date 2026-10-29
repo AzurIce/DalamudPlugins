@@ -186,7 +186,7 @@ class PluginRepoTests(unittest.TestCase):
         self.assertEqual(15, entry["TestingDalamudApiLevel"])
         self.assertEqual("https://example.invalid/dev-latest.zip", entry["DownloadLinkTesting"])
 
-    def test_generate_repository_ignores_old_dev_build(self) -> None:
+    def test_generate_repository_stays_on_stable_for_old_dev_build(self) -> None:
         stable = {
             "tag_name": "Example-v1.2.3.4",
             "draft": False,
@@ -224,7 +224,32 @@ class PluginRepoTests(unittest.TestCase):
         )
         entry = entries[0]
         self.assertEqual("1.2.3.4", entry["AssemblyVersion"])
-        self.assertNotIn("TestingAssemblyVersion", entry)
+        self.assertEqual("1.2.3.4", entry["TestingAssemblyVersion"])
+        self.assertEqual(15, entry["TestingDalamudApiLevel"])
+        self.assertEqual("https://example.invalid/latest.zip", entry["DownloadLinkTesting"])
+
+    def test_generate_repository_mirrors_stable_without_dev_build(self) -> None:
+        stable = {
+            "tag_name": "Example-v1.2.3.4",
+            "draft": False,
+            "prerelease": False,
+            "published_at": "2026-07-20T12:00:00Z",
+            "assets": [
+                {
+                    "id": 42,
+                    "name": "latest.zip",
+                    "download_count": 7,
+                    "browser_download_url": "https://example.invalid/latest.zip",
+                }
+            ],
+        }
+        entries = generate_repository(
+            CATALOG, FakeClient([stable], {42: package("Example")})
+        )
+        entry = entries[0]
+        self.assertEqual("1.2.3.4", entry["AssemblyVersion"])
+        self.assertEqual("1.2.3.4", entry["TestingAssemblyVersion"])
+        self.assertEqual(15, entry["TestingDalamudApiLevel"])
         self.assertEqual("https://example.invalid/latest.zip", entry["DownloadLinkTesting"])
 
     def test_catalog_and_output_are_utf8_json(self) -> None:

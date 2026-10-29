@@ -74,8 +74,8 @@ Dev builds never become stable releases. `repo.json` lists the newest dev build
 of a plugin as its testing channel (`TestingAssemblyVersion`,
 `TestingDalamudApiLevel`, `DownloadLinkTesting`), so users who enable testing
 builds for that plugin in the Dalamud installer receive dev builds, while
-everyone else stays on the stable release. Dev builds only appear once the
-plugin has a stable release to attach the testing channel to.
+everyone else stays on the stable release. When no dev build is newer than the
+stable release, the testing channel carries the stable version itself.
 
 ## Custom Repository
 

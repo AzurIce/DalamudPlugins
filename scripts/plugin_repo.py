@@ -256,6 +256,13 @@ def build_repo_entry(
     return entry
 
 
+def apply_stable_testing_channel(entry: dict[str, Any]) -> dict[str, Any]:
+    entry["TestingAssemblyVersion"] = entry["AssemblyVersion"]
+    entry["TestingDalamudApiLevel"] = entry["DalamudApiLevel"]
+    # DownloadLinkTesting already points at the stable package.
+    return entry
+
+
 def apply_testing_channel(
     entry: dict[str, Any],
     releases: list[dict[str, Any]],
@@ -264,7 +271,7 @@ def apply_testing_channel(
     internal_name = entry["InternalName"]
     release = select_latest_dev_release(internal_name, releases)
     if release is None:
-        return entry
+        return apply_stable_testing_channel(entry)
     asset = find_asset(release, "latest.zip")
     manifest = read_packaged_manifest(client.download_asset(asset), internal_name)
     version = manifest.get("AssemblyVersion")
@@ -277,11 +284,11 @@ def apply_testing_channel(
         )
     if parse_version(version) <= parse_version(entry["AssemblyVersion"]):
         print(
-            f"Ignoring dev build {version} for {internal_name}: "
-            f"stable version {entry['AssemblyVersion']} is newer.",
+            f"Testing channel for {internal_name} stays on stable "
+            f"{entry['AssemblyVersion']}; dev build {version} is not newer.",
             file=sys.stderr,
         )
-        return entry
+        return apply_stable_testing_channel(entry)
     api_level = manifest.get("DalamudApiLevel")
     if not isinstance(api_level, int):
         raise RepoError(f"Dev package {internal_name} has no numeric DalamudApiLevel.")
