@@ -29,7 +29,7 @@ env:
 jobs:
   release:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
-    runs-on: windows-2022
+    runs-on: windows-2025
     permissions:
       contents: write
 
@@ -58,7 +58,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
 
       - name: Install Dalamud development files
         shell: pwsh
