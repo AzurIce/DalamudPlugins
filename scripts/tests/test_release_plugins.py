@@ -77,6 +77,20 @@ class ReleasePluginTests(unittest.TestCase):
             with self.assertRaises(RepoError):
                 prepare_plans(root, catalog(), "Example", releases)
 
+    def test_prepare_plans_rejects_version_below_dev_build(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_package(root, "1.2.3.4")
+            releases = [
+                {
+                    "tag_name": "Example-dev-v1.2.3.9",
+                    "draft": False,
+                    "prerelease": True,
+                }
+            ]
+            with self.assertRaises(RepoError):
+                prepare_plans(root, catalog(), "Example", releases)
+
     def test_prepare_plans_allows_replacing_draft(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

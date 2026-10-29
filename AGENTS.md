@@ -88,7 +88,10 @@ git push origin ApiBridge-v0.2.0.1
 The tag version must exactly match the packaged `AssemblyVersion`, and the tag
 must point to a commit contained in `main`. Never move or reuse a published tag
 or version. If a release needs another fix, increment the project version and
-create a new tag.
+create a new tag. Because dev builds use the commit count as their revision, a
+stable release must also increment the build component rather than the revision,
+so that it stays newer than the newest dev build; the release workflow rejects
+stable versions that are not newer.
 
 Pushing a valid release tag runs `.github/workflows/release.yml`, which:
 
@@ -101,6 +104,14 @@ Pushing a valid release tag runs `.github/workflows/release.yml`, which:
 The manual `Release Plugins` workflow is a recovery and bootstrap path. Use a
 single plugin for recovery. Use `All` only when every selected version is new,
 such as the first publication of the repository.
+
+Development builds are published separately by `.github/workflows/dev-builds.yml`
+on every push to `main`. They use the tag
+`<InternalName>-dev-v<major.minor.build.revision>` with the commit count as the
+revision, are always marked prerelease, and are never candidates for stable
+releases. `scripts/dev_releases.py` builds each plugin with `-p:Version`, so the
+packaged `AssemblyVersion` always matches the dev tag, and keeps only the two
+newest dev builds per plugin.
 
 ## Third-party repository
 

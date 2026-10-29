@@ -57,6 +57,21 @@ custom repository. Its manual trigger remains available for recovery and for
 bootstrapping all plugins with `All`. Existing published versions cannot be
 overwritten.
 
+## Development builds
+
+Every push to `main` runs `Dev Builds`, which publishes one prerelease per
+catalog plugin with the tag `<InternalName>-dev-v<major.minor.build.revision>`.
+The revision is the repository commit count, so every dev build has a version
+above the last stable release. Only the two newest dev builds per plugin are
+kept; older ones are deleted together with their tags.
+
+Dev builds never become stable releases. `repo.json` lists the newest dev build
+of a plugin as its testing channel (`TestingAssemblyVersion`,
+`TestingDalamudApiLevel`, `DownloadLinkTesting`), so users who enable testing
+builds for that plugin in the Dalamud installer receive dev builds, while
+everyone else stays on the stable release. Dev builds only appear once the
+plugin has a stable release to attach the testing channel to.
+
 ## Custom Repository
 
 Published releases are converted into a Dalamud third-party repository at:

@@ -17,6 +17,7 @@ from typing import Any
 
 
 VERSION_PATTERN = re.compile(r"^(\d+)\.(\d+)\.(\d+)\.(\d+)$")
+DEV_TAG_MARKER = "-dev-v"
 REMOTE_MANIFEST_KEYS = (
     "Author",
     "Name",
@@ -58,6 +59,37 @@ def parse_version(value: str) -> tuple[int, int, int, int]:
 def release_tag(internal_name: str, version: str) -> str:
     parse_version(version)
     return f"{internal_name}-v{version}"
+
+
+def dev_release_tag(internal_name: str, version: str) -> str:
+    parse_version(version)
+    return f"{internal_name}{DEV_TAG_MARKER}{version}"
+
+
+def list_dev_releases(
+    internal_name: str, releases: list[dict[str, Any]]
+) -> list[tuple[tuple[int, int, int, int], dict[str, Any]]]:
+    prefix = f"{internal_name}{DEV_TAG_MARKER}"
+    candidates: list[tuple[tuple[int, int, int, int], dict[str, Any]]] = []
+    for release in releases:
+        if release.get("draft"):
+            continue
+        tag = release.get("tag_name")
+        if not isinstance(tag, str) or not tag.startswith(prefix):
+            continue
+        try:
+            version = parse_version(tag[len(prefix) :])
+        except RepoError:
+            continue
+        candidates.append((version, release))
+    return sorted(candidates, key=lambda candidate: candidate[0], reverse=True)
+
+
+def select_latest_dev_release(
+    internal_name: str, releases: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    candidates = list_dev_releases(internal_name, releases)
+    return candidates[0][1] if candidates else None
 
 
 def load_catalog(path: Path) -> dict[str, Any]:
@@ -224,6 +256,44 @@ def build_repo_entry(
     return entry
 
 
+def apply_testing_channel(
+    entry: dict[str, Any],
+    releases: list[dict[str, Any]],
+    client: GitHubClient,
+) -> dict[str, Any]:
+    internal_name = entry["InternalName"]
+    release = select_latest_dev_release(internal_name, releases)
+    if release is None:
+        return entry
+    asset = find_asset(release, "latest.zip")
+    manifest = read_packaged_manifest(client.download_asset(asset), internal_name)
+    version = manifest.get("AssemblyVersion")
+    if not isinstance(version, str):
+        raise RepoError(f"Dev package {internal_name} has no AssemblyVersion.")
+    if release.get("tag_name") != dev_release_tag(internal_name, version):
+        raise RepoError(
+            f"Dev release tag '{release.get('tag_name')}' does not match "
+            f"packaged version {version}."
+        )
+    if parse_version(version) <= parse_version(entry["AssemblyVersion"]):
+        print(
+            f"Ignoring dev build {version} for {internal_name}: "
+            f"stable version {entry['AssemblyVersion']} is newer.",
+            file=sys.stderr,
+        )
+        return entry
+    api_level = manifest.get("DalamudApiLevel")
+    if not isinstance(api_level, int):
+        raise RepoError(f"Dev package {internal_name} has no numeric DalamudApiLevel.")
+    download_url = asset.get("browser_download_url")
+    if not isinstance(download_url, str) or not download_url:
+        raise RepoError(f"Dev release asset for {internal_name} has no download URL.")
+    entry["TestingAssemblyVersion"] = version
+    entry["TestingDalamudApiLevel"] = api_level
+    entry["DownloadLinkTesting"] = download_url
+    return entry
+
+
 class GitHubClient:
     def __init__(self, token: str | None = None) -> None:
         self.token = token
@@ -305,7 +375,8 @@ def generate_repository(
             continue
         asset = find_asset(release, "latest.zip")
         manifest = read_packaged_manifest(client.download_asset(asset), internal_name)
-        entries.append(build_repo_entry(catalog, plugin, release, asset, manifest))
+        entry = build_repo_entry(catalog, plugin, release, asset, manifest)
+        entries.append(apply_testing_channel(entry, releases, client))
     return sorted(entries, key=lambda entry: entry["Name"].casefold())
 
 

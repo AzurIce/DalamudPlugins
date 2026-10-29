@@ -17,6 +17,7 @@ from plugin_repo import (
     GitHubClient,
     RepoError,
     find_plugin,
+    list_dev_releases,
     load_catalog,
     parse_version,
     read_packaged_manifest,
@@ -43,6 +44,7 @@ class ReleaseClient(GitHubClient):
         target: str,
         title: str,
         body: str,
+        prerelease: bool = False,
     ) -> dict[str, Any]:
         release = self.request_json(
             "POST",
@@ -53,7 +55,7 @@ class ReleaseClient(GitHubClient):
                 "name": title,
                 "body": body,
                 "draft": True,
-                "prerelease": False,
+                "prerelease": prerelease,
                 "make_latest": "false",
             },
         )
@@ -87,11 +89,26 @@ class ReleaseClient(GitHubClient):
             detail = error.read().decode("utf-8", errors="replace")
             raise RepoError(f"Could not upload latest.zip: {error.code} {detail}") from error
 
-    def publish_release(self, repository: str, release_id: int) -> None:
+    def publish_release(
+        self, repository: str, release_id: int, prerelease: bool = False
+    ) -> None:
         self.request_json(
             "PATCH",
             f"https://api.github.com/repos/{repository}/releases/{release_id}",
-            {"draft": False, "prerelease": False, "make_latest": "false"},
+            {"draft": False, "prerelease": prerelease, "make_latest": "false"},
+        )
+
+    def delete_release(self, repository: str, release_id: int) -> None:
+        self.request_json(
+            "DELETE",
+            f"https://api.github.com/repos/{repository}/releases/{release_id}",
+        )
+
+    def delete_tag(self, repository: str, tag: str) -> None:
+        self.request_json(
+            "DELETE",
+            f"https://api.github.com/repos/{repository}/git/refs/tags/"
+            f"{urllib.parse.quote(tag, safe='')}",
         )
 
 
@@ -160,6 +177,15 @@ def prepare_plans(
                 raise RepoError(
                     f"Version {version} must be newer than published version {latest_version} "
                     f"for {internal_name}."
+                )
+
+        dev_builds = list_dev_releases(internal_name, releases)
+        if dev_builds:
+            newest_dev = ".".join(str(component) for component in dev_builds[0][0])
+            if parse_version(version) <= dev_builds[0][0]:
+                raise RepoError(
+                    f"Version {version} must be newer than dev build {newest_dev} "
+                    f"for {internal_name}; increment the build component."
                 )
 
         plans.append(ReleasePlan(plugin, path, package, manifest, tag, existing))

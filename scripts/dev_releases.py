@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import xml.etree.ElementTree as ElementTree
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from plugin_repo import (
+    RepoError,
+    dev_release_tag,
+    list_dev_releases,
+    load_catalog,
+    parse_version,
+    read_packaged_manifest,
+    select_latest_release,
+)
+from release_plugins import (
+    ReleaseClient,
+    package_path,
+    selected_plugins,
+)
+
+
+MAX_VERSION_COMPONENT = 65535
+DEFAULT_KEEP = 2
+
+
+@dataclass
+class DevPlan:
+    plugin: dict[str, Any]
+    base_version: tuple[int, int, int, int]
+    version: str
+    tag: str
+    package_path: Path
+    package: bytes
+    manifest: dict[str, Any]
+
+
+def repository_revision(root: Path) -> int:
+    try:
+        result = subprocess.run(
+            ["git", "rev-list", "--count", "HEAD"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise RepoError(f"Could not count commits for the dev build version: {error}") from error
+    output = result.stdout.strip()
+    if not output.isdigit() or int(output) < 1:
+        raise RepoError("Could not count commits for the dev build version.")
+    return int(output)
+
+
+def repository_subject(root: Path) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "log", "-1", "--pretty=%s"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return "Development build"
+    return result.stdout.strip() or "Development build"
+
+
+def repository_head(root: Path) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return "main"
+    return result.stdout.strip() or "main"
+
+
+def read_project_version(project: Path) -> tuple[int, int, int, int]:
+    try:
+        root = ElementTree.parse(project).getroot()
+    except (OSError, ElementTree.ParseError) as error:
+        raise RepoError(f"Could not read project '{project}': {error}") from error
+    for element in root.iter("Version"):
+        text = (element.text or "").strip()
+        if text:
+            return parse_version(text)
+    raise RepoError(f"Project '{project}' has no four-part Version.")
+
+
+def dev_version(base: tuple[int, int, int, int], revision: int) -> str:
+    major, minor, build, stable_revision = base
+    if revision < 1:
+        raise RepoError("The dev build revision must be positive.")
+    component = max(revision, stable_revision + 1)
+    if component > MAX_VERSION_COMPONENT:
+        raise RepoError(
+            f"Dev build revision {component} exceeds the version component limit "
+            f"of {MAX_VERSION_COMPONENT}."
+        )
+    return f"{major}.{minor}.{build}.{component}"
+
+
+def plan_plugin(root: Path, plugin: dict[str, Any], revision: int) -> DevPlan:
+    internal_name = plugin["internalName"]
+    base = read_project_version(root / plugin["project"])
+    version = dev_version(base, revision)
+    return DevPlan(
+        plugin=plugin,
+        base_version=base,
+        version=version,
+        tag=dev_release_tag(internal_name, version),
+        package_path=package_path(root, plugin),
+        package=b"",
+        manifest={},
+    )
+
+
+def build_plugin(root: Path, plan: DevPlan) -> DevPlan:
+    internal_name = plan.plugin["internalName"]
+    project = root / plan.plugin["project"]
+    command = [
+        "dotnet",
+        "build",
+        str(project),
+        "--configuration",
+        "Release",
+        "--no-restore",
+        "--no-incremental",
+        "-p:Platform=x64",
+        f"-p:Version={plan.version}",
+    ]
+    result = subprocess.run(
+        command, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
+    if result.returncode != 0:
+        raise RepoError(
+            f"dotnet build failed for {internal_name}:\n{result.stdout}\n{result.stderr}"
+        )
+    if not plan.package_path.is_file():
+        raise RepoError(f"Dev package does not exist: {plan.package_path}")
+    plan.package = plan.package_path.read_bytes()
+    plan.manifest = read_packaged_manifest(plan.package, internal_name)
+    if plan.manifest.get("InternalName") != internal_name:
+        raise RepoError(f"Dev package {plan.package_path} has the wrong InternalName.")
+    if plan.manifest.get("AssemblyVersion") != plan.version:
+        raise RepoError(
+            f"Dev package {plan.package_path} reports version "
+            f"{plan.manifest.get('AssemblyVersion')} instead of {plan.version}."
+        )
+    if not isinstance(plan.manifest.get("DalamudApiLevel"), int):
+        raise RepoError(f"Dev package {plan.package_path} has no DalamudApiLevel.")
+    return plan
+
+
+def assert_newer_than_stable(
+    internal_name: str, version: str, releases: list[dict[str, Any]]
+) -> None:
+    stable = select_latest_release(internal_name, releases)
+    if stable is None:
+        return
+    stable_version = stable["tag_name"].removeprefix(f"{internal_name}-v")
+    if parse_version(version) <= parse_version(stable_version):
+        raise RepoError(
+            f"Dev version {version} must be newer than stable version {stable_version} "
+            f"for {internal_name}."
+        )
+
+
+def publish_plan(
+    client: ReleaseClient,
+    repository: str,
+    plan: DevPlan,
+    releases: list[dict[str, Any]],
+    target: str,
+    commit_subject: str,
+) -> None:
+    internal_name = plan.plugin["internalName"]
+    existing = next(
+        (release for release in releases if release.get("tag_name") == plan.tag), None
+    )
+    if existing is None:
+        release = client.create_release(
+            repository,
+            plan.tag,
+            target,
+            f"{internal_name} dev {plan.version}",
+            f"{commit_subject} ({plan.version})",
+            prerelease=True,
+        )
+    else:
+        release = existing
+        for asset in list(release.get("assets", [])):
+            if asset.get("name") == "latest.zip":
+                client.delete_asset(repository, int(asset["id"]))
+    client.upload_asset(release, plan.package)
+    client.publish_release(repository, int(release["id"]), prerelease=True)
+    print(f"Published dev build {plan.tag}.")
+
+
+def prune_dev_releases(
+    client: ReleaseClient,
+    repository: str,
+    internal_name: str,
+    releases: list[dict[str, Any]],
+    keep: int,
+) -> None:
+    for _, release in list_dev_releases(internal_name, releases)[keep:]:
+        tag = release.get("tag_name")
+        client.delete_release(repository, int(release["id"]))
+        if isinstance(tag, str):
+            try:
+                client.delete_tag(repository, tag)
+            except RepoError:
+                print(f"Tag {tag} was already removed.", file=sys.stderr)
+        print(f"Removed old dev build {tag}.")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Publish development builds of Dalamud plugins.")
+    parser.add_argument("--catalog", type=Path, default=Path("repo/plugins.json"))
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--all", action="store_true", help="Build every catalog plugin.")
+    selection.add_argument("--plugin", help="InternalName of a single plugin.")
+    parser.add_argument("--target", default=os.environ.get("GITHUB_SHA", ""))
+    parser.add_argument("--keep", type=int, default=DEFAULT_KEEP)
+    parser.add_argument("--dry-run", action="store_true", help="Print the plan without building.")
+    parser.add_argument("--build-only", action="store_true", help="Build and verify without publishing.")
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    try:
+        root = args.root.resolve()
+        catalog = load_catalog(args.catalog)
+        selection = "All" if args.all else args.plugin
+        plugins = selected_plugins(catalog, selection)
+        revision = repository_revision(root)
+        plans = [plan_plugin(root, plugin, revision) for plugin in plugins]
+        for plan in plans:
+            print(
+                f"{plan.plugin['internalName']}: {plan.base_version[0]}."
+                f"{plan.base_version[1]}.{plan.base_version[2]}.{plan.base_version[3]}"
+                f" -> {plan.version} ({plan.tag})"
+            )
+        if args.dry_run:
+            return 0
+
+        token = os.environ.get("GITHUB_TOKEN")
+        if not token and not args.build_only:
+            raise RepoError("GITHUB_TOKEN is required to publish dev builds.")
+        client = ReleaseClient(token)
+        releases = client.list_releases(catalog["repository"])
+        for plan in plans:
+            assert_newer_than_stable(plan.plugin["internalName"], plan.version, releases)
+            build_plugin(root, plan)
+            print(f"Built {plan.plugin['internalName']} {plan.version}: {plan.package_path}")
+        if args.build_only:
+            return 0
+
+        commit_subject = repository_subject(root)
+        target = args.target or repository_head(root)
+        for plan in plans:
+            publish_plan(
+                client,
+                catalog["repository"],
+                plan,
+                releases,
+                target,
+                commit_subject,
+            )
+        if args.keep > 0:
+            released = client.list_releases(catalog["repository"])
+            for plan in plans:
+                prune_dev_releases(
+                    client,
+                    catalog["repository"],
+                    plan.plugin["internalName"],
+                    released,
+                    args.keep,
+                )
+        return 0
+    except (OSError, RepoError, json.JSONDecodeError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
