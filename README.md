@@ -59,11 +59,14 @@ overwritten.
 
 ## Development builds
 
-Every push to `main` runs `Dev Builds`, which publishes one prerelease per
-catalog plugin with the tag `<InternalName>-dev-v<major.minor.build.revision>`.
-The revision is the repository commit count, so every dev build has a version
-above the last stable release. Only the two newest dev builds per plugin are
-kept; older ones are deleted together with their tags.
+Every push to `main` runs `Dev Builds`, which publishes a prerelease for each
+catalog plugin that changed since its last dev build, using the tag
+`<InternalName>-dev-v<major.minor.build.revision>`. A plugin counts as changed
+when its project directory, a project it references, or a shared build input
+such as `Directory.Build.targets` changed. The revision is the repository commit
+count, so every dev build has a version above the last stable release. Only the
+two newest dev builds per plugin are kept; older ones are deleted together with
+their tags.
 
 Dev builds never become stable releases. `repo.json` lists the newest dev build
 of a plugin as its testing channel (`TestingAssemblyVersion`,

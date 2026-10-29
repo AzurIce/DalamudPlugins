@@ -111,7 +111,9 @@ on every push to `main`. They use the tag
 revision, are always marked prerelease, and are never candidates for stable
 releases. `scripts/dev_releases.py` builds each plugin with `-p:Version`, so the
 packaged `AssemblyVersion` always matches the dev tag, and keeps only the two
-newest dev builds per plugin.
+newest dev builds per plugin. A plugin is only rebuilt when its own project
+directory, a referenced project directory, or a shared build input changed since
+its newest dev build; pass `--force` to rebuild every selected plugin.
 
 ## Third-party repository
 

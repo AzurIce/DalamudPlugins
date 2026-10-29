@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      force:
+        description: Build every plugin even when it has no changes
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -21,6 +26,8 @@ jobs:
     runs-on: windows-2025
     permissions:
       contents: write
+    outputs:
+      changed: ${{ steps.publish.outputs.changed }}
 
     steps:
       - name: Checkout
@@ -59,12 +66,14 @@ jobs:
         run: dotnet restore DalamudPlugins.sln --locked-mode
 
       - name: Publish dev builds
+        id: publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python scripts/dev_releases.py --all
+        run: python scripts/dev_releases.py --all ${{ inputs.force && '--force' || '' }}
 
   publish-repository:
     needs: dev-builds
+    if: needs.dev-builds.outputs.changed != '0'
     permissions:
       contents: read
       pages: write

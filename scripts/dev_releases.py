@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ElementTree
@@ -19,6 +20,7 @@ from plugin_repo import (
     load_catalog,
     parse_version,
     read_packaged_manifest,
+    select_latest_dev_release,
     select_latest_release,
 )
 from release_plugins import (
@@ -30,6 +32,13 @@ from release_plugins import (
 
 MAX_VERSION_COMPONENT = 65535
 DEFAULT_KEEP = 2
+GLOBAL_BUILD_INPUTS = (
+    "Directory.Build.props",
+    "Directory.Build.targets",
+    "global.json",
+    ".editorconfig",
+)
+COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 
 
 @dataclass
@@ -126,6 +135,84 @@ def plan_plugin(root: Path, plugin: dict[str, Any], revision: int) -> DevPlan:
         package=b"",
         manifest={},
     )
+
+
+def relative_prefix(root: Path, directory: Path) -> str:
+    try:
+        relative = directory.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError as error:
+        raise RepoError(f"Directory '{directory}' is outside the repository.") from error
+    return "" if relative == "." else f"{relative.rstrip('/')}/"
+
+
+def project_reference_directories(project: Path) -> list[Path]:
+    try:
+        root = ElementTree.parse(project).getroot()
+    except (OSError, ElementTree.ParseError) as error:
+        raise RepoError(f"Could not read project '{project}': {error}") from error
+    directories: list[Path] = []
+    for element in root.iter("ProjectReference"):
+        include = element.get("Include")
+        if include:
+            directories.append((project.parent / include).resolve().parent)
+    return directories
+
+
+def plugin_source_prefixes(root: Path, plugin: dict[str, Any]) -> list[str]:
+    project = root / plugin["project"]
+    prefixes = {relative_prefix(root, project.parent)}
+    for directory in project_reference_directories(project):
+        prefixes.add(relative_prefix(root, directory))
+    return sorted(prefix for prefix in prefixes if prefix)
+
+
+def changed_files_since(root: Path, commit: str) -> set[str] | None:
+    try:
+        result = subprocess.run(
+            ["git", "diff", "--name-only", f"{commit}..HEAD"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+
+
+def touches_plugin(files: set[str], prefixes: list[str]) -> bool:
+    if any(path in files for path in GLOBAL_BUILD_INPUTS):
+        return True
+    return any(
+        changed.startswith(prefix) for changed in files for prefix in prefixes
+    )
+
+
+def skip_reason(
+    root: Path,
+    plugin: dict[str, Any],
+    releases: list[dict[str, Any]],
+    force: bool,
+    cache: dict[str, set[str] | None],
+) -> str | None:
+    if force:
+        return None
+    latest = select_latest_dev_release(plugin["internalName"], releases)
+    if latest is None:
+        return None
+    commit = latest.get("target_commitish")
+    if not isinstance(commit, str) or COMMIT_PATTERN.fullmatch(commit) is None:
+        return None
+    if commit not in cache:
+        cache[commit] = changed_files_since(root, commit)
+    files = cache[commit]
+    if files is None:
+        return None
+    if touches_plugin(files, plugin_source_prefixes(root, plugin)):
+        return None
+    return f"no changes since {commit[:7]}"
 
 
 def build_plugin(root: Path, plan: DevPlan) -> DevPlan:
@@ -228,6 +315,14 @@ def prune_dev_releases(
         print(f"Removed old dev build {tag}.")
 
 
+def write_github_output(changed: int) -> None:
+    path = os.environ.get("GITHUB_OUTPUT")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(f"changed={changed}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Publish development builds of Dalamud plugins.")
     parser.add_argument("--catalog", type=Path, default=Path("repo/plugins.json"))
@@ -237,6 +332,7 @@ def build_parser() -> argparse.ArgumentParser:
     selection.add_argument("--plugin", help="InternalName of a single plugin.")
     parser.add_argument("--target", default=os.environ.get("GITHUB_SHA", ""))
     parser.add_argument("--keep", type=int, default=DEFAULT_KEEP)
+    parser.add_argument("--force", action="store_true", help="Build every selected plugin.")
     parser.add_argument("--dry-run", action="store_true", help="Print the plan without building.")
     parser.add_argument("--build-only", action="store_true", help="Build and verify without publishing.")
     return parser
@@ -265,16 +361,30 @@ def main() -> int:
             raise RepoError("GITHUB_TOKEN is required to publish dev builds.")
         client = ReleaseClient(token)
         releases = client.list_releases(catalog["repository"])
+        cache: dict[str, set[str] | None] = {}
+        pending: list[DevPlan] = []
         for plan in plans:
+            reason = skip_reason(root, plan.plugin, releases, args.force, cache)
+            if reason is not None:
+                print(f"Skipping {plan.plugin['internalName']}: {reason}.")
+                continue
+            pending.append(plan)
+        if not pending:
+            print("No plugin changes; nothing to publish.")
+            write_github_output(0)
+            return 0
+
+        for plan in pending:
             assert_newer_than_stable(plan.plugin["internalName"], plan.version, releases)
             build_plugin(root, plan)
             print(f"Built {plan.plugin['internalName']} {plan.version}: {plan.package_path}")
         if args.build_only:
+            write_github_output(len(pending))
             return 0
 
         commit_subject = repository_subject(root)
         target = args.target or repository_head(root)
-        for plan in plans:
+        for plan in pending:
             publish_plan(
                 client,
                 catalog["repository"],
@@ -285,7 +395,7 @@ def main() -> int:
             )
         if args.keep > 0:
             released = client.list_releases(catalog["repository"])
-            for plan in plans:
+            for plan in pending:
                 prune_dev_releases(
                     client,
                     catalog["repository"],
@@ -293,6 +403,7 @@ def main() -> int:
                     released,
                     args.keep,
                 )
+        write_github_output(len(pending))
         return 0
     except (OSError, RepoError, json.JSONDecodeError) as error:
         print(f"error: {error}", file=sys.stderr)
