@@ -63,9 +63,11 @@ Every push to `main` runs `Dev Builds`, which publishes a prerelease for each
 catalog plugin that changed since its last dev build, using the tag
 `<InternalName>-dev-v<major.minor.build.revision>`. A plugin counts as changed
 when its project directory, a project it references, or a shared build input
-such as `Directory.Build.targets` changed. The revision is the repository commit
-count, so every dev build has a version above the last stable release. Only the
-two newest dev builds per plugin are kept; older ones are deleted together with
+such as `Directory.Build.targets` changed. The revision is the number of
+commits since the plugin's latest stable release tag, plus one, so the first
+dev build after a stable release is `.1` and every dev build stays above that
+stable version. A plugin with no stable release yet is skipped. Only the two
+newest dev builds per plugin are kept; older ones are deleted together with
 their tags.
 
 Dev builds never become stable releases. `repo.json` lists the newest dev build

@@ -52,20 +52,53 @@ class DevPlan:
     manifest: dict[str, Any]
 
 
-def repository_revision(root: Path) -> int:
+def select_stable_tag(internal_name: str, tags: list[str]) -> str | None:
+    prefix = f"{internal_name}-v"
+    best: tuple[tuple[int, int, int, int], str] | None = None
+    for tag in tags:
+        if not tag.startswith(prefix):
+            continue
+        try:
+            version = parse_version(tag[len(prefix) :])
+        except RepoError:
+            continue
+        if best is None or version > best[0]:
+            best = (version, tag)
+    return best[1] if best else None
+
+
+def latest_stable_tag(root: Path, internal_name: str) -> str | None:
     try:
         result = subprocess.run(
-            ["git", "rev-list", "--count", "HEAD"],
+            ["git", "tag", "--list", f"{internal_name}-v*"],
             cwd=root,
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
-    except (OSError, subprocess.CalledProcessError) as error:
-        raise RepoError(f"Could not count commits for the dev build version: {error}") from error
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return select_stable_tag(internal_name, result.stdout.split())
+
+
+def commits_since(root: Path, ref: str) -> int | None:
+    try:
+        result = subprocess.run(
+            ["git", "rev-list", "--count", f"{ref}..HEAD"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
     output = result.stdout.strip()
-    if not output.isdigit() or int(output) < 1:
-        raise RepoError("Could not count commits for the dev build version.")
+    if not output.isdigit():
+        return None
     return int(output)
 
 
@@ -338,6 +371,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def plan_selection(
+    root: Path, plugins: list[dict[str, Any]]
+) -> list[DevPlan]:
+    plans: list[DevPlan] = []
+    for plugin in plugins:
+        internal_name = plugin["internalName"]
+        tag = latest_stable_tag(root, internal_name)
+        if tag is None:
+            print(f"Skipping {internal_name}: no stable release yet.")
+            continue
+        count = commits_since(root, tag)
+        if count is None:
+            raise RepoError(f"Could not count commits since {tag} for {internal_name}.")
+        plans.append(plan_plugin(root, plugin, count + 1))
+    return plans
+
+
 def main() -> int:
     args = build_parser().parse_args()
     try:
@@ -345,8 +395,7 @@ def main() -> int:
         catalog = load_catalog(args.catalog)
         selection = "All" if args.all else args.plugin
         plugins = selected_plugins(catalog, selection)
-        revision = repository_revision(root)
-        plans = [plan_plugin(root, plugin, revision) for plugin in plugins]
+        plans = plan_selection(root, plugins)
         for plan in plans:
             print(
                 f"{plan.plugin['internalName']}: {plan.base_version[0]}."
@@ -354,6 +403,10 @@ def main() -> int:
                 f" -> {plan.version} ({plan.tag})"
             )
         if args.dry_run:
+            return 0
+        if not plans:
+            print("No plugin has a stable release yet; nothing to publish.")
+            write_github_output(0)
             return 0
 
         token = os.environ.get("GITHUB_TOKEN")
