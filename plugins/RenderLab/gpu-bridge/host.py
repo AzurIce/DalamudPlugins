@@ -12,6 +12,7 @@ import time
 PACKAGE = Path.home() / "XivUE-RenderLab-20261217"
 KEY = Path(__file__).resolve().parents[1] / "bin/Debug/RenderLab.key"
 DEFAULT_CACHE_DIR = Path("/home/azurice/Files/_ffxiv/.xiv-ue-cache")
+DEFAULT_UE_SAVED_DIR = DEFAULT_CACHE_DIR / "ue-saved"
 PORTS = (47162, 47163, 47164, 47166, 47167)
 
 
@@ -47,8 +48,14 @@ def supervise(client, listener, fps):
                 return
     send(client, "校验试用包及 UE 可执行文件")
     cache_dir = Path(os.environ.get("XIV_ASSET_CACHE_DIR") or DEFAULT_CACHE_DIR)
+    ue_saved_dir = Path(os.environ.get("XIV_UE_SAVED_DIR") or (cache_dir / "ue-saved"))
     cache_dir.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, XIV_ASSET_CACHE_DIR=str(cache_dir))
+    ue_saved_dir.mkdir(parents=True, exist_ok=True)
+    env = dict(
+        os.environ,
+        XIV_ASSET_CACHE_DIR=str(cache_dir),
+        XIV_UE_SAVED_DIR=str(ue_saved_dir),
+    )
     process = subprocess.Popen([PACKAGE / "start", "--fps", str(fps)], cwd=PACKAGE, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:

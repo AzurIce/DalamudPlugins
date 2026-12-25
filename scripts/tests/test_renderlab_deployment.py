@@ -18,6 +18,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(host["KEY"], dll.with_suffix(".key"))
         self.assertEqual(host["PORTS"], (47162, 47163, 47164, 47166, 47167))
         self.assertEqual(host["DEFAULT_CACHE_DIR"], Path("/home/azurice/Files/_ffxiv/.xiv-ue-cache"))
+        self.assertEqual(host["DEFAULT_UE_SAVED_DIR"], Path("/home/azurice/Files/_ffxiv/.xiv-ue-cache/ue-saved"))
 
     def test_migration_is_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -78,3 +79,5 @@ class DeploymentTests(unittest.TestCase):
         self.assertIn("${CACHE_DIR}/vk-pso", ue_sh)
         self.assertIn("__GL_SHADER_DISK_CACHE_PATH", ue_sh)
         self.assertIn("MESA_SHADER_CACHE_DIR", ue_sh)
+        self.assertIn("XIV_UE_SAVED_DIR", ue_sh)
+        self.assertIn("-UserDir=$XIV_UE_SAVED_DIR", ue_sh)

@@ -13,6 +13,7 @@ import hashlib
 import mmap
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import signal
@@ -24,7 +25,18 @@ import time
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_CACHE_DIR = Path("/home/azurice/Files/_ffxiv/.xiv-ue-cache")
+DEFAULT_UE_SAVED_DIR = DEFAULT_CACHE_DIR / "ue-saved"
 DEFAULT_FPS = 120
+DEFAULT_WARMUP = 20.0
+DEFAULT_WARMUP_SETTLE = 0.25
+DEFAULT_RL1_PORT = 47164
+DEFAULT_UE_STOP_TIMEOUT = 4.0
+RL1_QUIT_COMMAND = b'{"cmd":"quit"}\n'
+
+BRIDGE_READY_RE = re.compile(
+    r"LogXivBridge:\s*(?:(?:Log|Display|Warning|Verbose|VeryVerbose):\s*)?BridgeReady(?:\s+(?P<fields>.*?))?\s*$"
+)
+BRIDGE_READY_KV_RE = re.compile(r"([A-Za-z0-9_.-]+)=([^\s]+)")
 
 LEGACY_CONTROL = 0x200
 RING_OFFSET = 0x700
@@ -122,8 +134,336 @@ def read_ring_telemetry(mem):
     }
 
 
+def resolve_cache_dirs(env=None):
+    source = os.environ if env is None else env
+    cache_dir = Path(source.get("XIV_ASSET_CACHE_DIR") or DEFAULT_CACHE_DIR)
+    ue_saved_dir = Path(source.get("XIV_UE_SAVED_DIR") or (cache_dir / "ue-saved"))
+    return cache_dir, ue_saved_dir
+
+
+def resolve_rl1_port(env=None, default=DEFAULT_RL1_PORT):
+    source = os.environ if env is None else env
+    raw = source.get("RL_SETTINGS_PORT")
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        port = int(str(raw).strip(), 10)
+    except ValueError:
+        return None
+    return port if 1 <= port <= 65535 else None
+
+
+def is_scene_commit_line(line):
+    return "Scene snapshot committed" in line or "Scene delta revision=" in line
+
+
+def parse_bridge_ready_line(line):
+    match = BRIDGE_READY_RE.search(line.rstrip("\r\n"))
+    if not match:
+        return None
+    fields_raw = match.group("fields") or ""
+    return dict(BRIDGE_READY_KV_RE.findall(fields_raw))
+
+
+class _IncrementalLogReader:
+    """Incrementally scan a growing UE log file without re-reading prior bytes."""
+
+    def __init__(self, log_path, offset=0):
+        self.log_path = Path(log_path)
+        self.offset = offset
+        self._partial = b""
+
+    def poll_lines(self):
+        if not self.log_path.exists():
+            return []
+        try:
+            size = self.log_path.stat().st_size
+        except OSError:
+            return []
+        if size < self.offset:
+            self.offset = 0
+            self._partial = b""
+        if size == self.offset:
+            return []
+        with self.log_path.open("rb") as stream:
+            stream.seek(self.offset)
+            chunk = stream.read(size - self.offset)
+        self.offset += len(chunk)
+        data = self._partial + chunk
+        lines = []
+        raw_lines = data.splitlines(keepends=True)
+        if raw_lines and not raw_lines[-1].endswith(b"\n"):
+            self._partial = raw_lines.pop()
+        else:
+            self._partial = b""
+        for raw in raw_lines:
+            lines.append(raw.decode("utf-8", errors="replace").rstrip("\r\n"))
+        return lines
+
+
+def _format_bridge_ready_fields(fields):
+    if not fields:
+        return ""
+    summary = " ".join(f"{k}={v}" for k, v in fields.items())
+    return f" [{summary}]"
+
+
+def _sleep_with_health(duration, poll_interval, check_health):
+    if duration <= 0:
+        return
+    end = time.monotonic() + duration
+    while True:
+        if check_health is not None:
+            check_health()
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(poll_interval, remaining))
+    if check_health is not None:
+        check_health()
+
+
+def wait_for_bridge_ready(
+    log_path,
+    max_warmup,
+    *,
+    settle=DEFAULT_WARMUP_SETTLE,
+    poll_interval=0.05,
+    reader=None,
+    initial_ready=None,
+    check_health=None,
+    log_fn=print,
+):
+    """Event-driven warmup waiting for UE XivBridge's BridgeReady log signal.
+
+    `max_warmup` acts as the upper safety bound (backward compatible with `--warmup 20`).
+    If running an older UE build that does not emit `BridgeReady`, safely falls back to
+    waiting until `max_warmup` elapses without hanging or crashing.
+    """
+    max_warmup = max(0.0, float(max_warmup))
+    settle = max(0.0, float(settle))
+    poll_interval = max(0.01, float(poll_interval))
+    started = time.monotonic()
+    deadline = started + max_warmup
+    scanner = reader if reader is not None else _IncrementalLogReader(log_path)
+    fields = initial_ready
+
+    while fields is None:
+        if check_health is not None:
+            check_health()
+        for line in scanner.poll_lines():
+            parsed = parse_bridge_ready_line(line)
+            if parsed is not None:
+                fields = parsed
+                break
+        if fields is not None:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(poll_interval, remaining))
+
+    if fields is not None:
+        if settle > 0 and max_warmup > 0:
+            settle_budget = min(settle, max(0.0, deadline - time.monotonic()))
+            _sleep_with_health(settle_budget, poll_interval, check_health)
+        elif check_health is not None:
+            check_health()
+        elapsed = time.monotonic() - started
+        saved = max(0.0, max_warmup - elapsed)
+        if log_fn is not None:
+            log_fn(
+                f"BridgeReady observed after {elapsed:.2f}s "
+                f"(saved {saved:.2f}s vs fixed warmup {max_warmup:.2f}s)"
+                f"{_format_bridge_ready_fields(fields)}",
+                flush=True,
+            )
+        return {
+            "ready": True,
+            "source": "bridge_ready",
+            "elapsed_s": elapsed,
+            "saved_s": saved,
+            "fields": fields,
+        }
+
+    if check_health is not None:
+        check_health()
+    elapsed = time.monotonic() - started
+    source = "warmup_zero" if max_warmup <= 0 else "timeout_fallback"
+    if log_fn is not None and max_warmup > 0:
+        log_fn(
+            f"BridgeReady not observed within {max_warmup:.2f}s "
+            f"(legacy UE fallback); continuing after max warmup",
+            flush=True,
+        )
+    return {
+        "ready": False,
+        "source": source,
+        "elapsed_s": elapsed,
+        "saved_s": 0.0,
+        "fields": {},
+    }
+
+
+def wait_for_scene_and_bridge_ready(
+    log_path,
+    max_warmup,
+    *,
+    settle=DEFAULT_WARMUP_SETTLE,
+    poll_interval=0.05,
+    scene_timeout=240.0,
+    check_health=None,
+    log_fn=print,
+):
+    """Wait for initial scene commit and then event-driven BridgeReady warmup."""
+    scanner = _IncrementalLogReader(log_path)
+    scene_deadline = time.monotonic() + float(scene_timeout)
+    scene_committed = False
+    early_ready = None
+
+    while time.monotonic() < scene_deadline:
+        if check_health is not None:
+            check_health()
+        for line in scanner.poll_lines():
+            parsed = parse_bridge_ready_line(line)
+            if parsed is not None:
+                early_ready = parsed
+                scene_committed = True
+            elif is_scene_commit_line(line):
+                scene_committed = True
+        if scene_committed:
+            break
+        remaining = scene_deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.1, remaining))
+    else:
+        raise SystemExit("No scene updates. Check /renderlab sync on")
+
+    if not scene_committed:
+        raise SystemExit("No scene updates. Check /renderlab sync on")
+
+    return wait_for_bridge_ready(
+        log_path,
+        max_warmup,
+        settle=settle,
+        poll_interval=poll_interval,
+        reader=scanner,
+        initial_ready=early_ready,
+        check_health=check_health,
+        log_fn=log_fn,
+    )
+
+
+def _sigkill_process_tree(proc):
+    try:
+        pgid = os.getpgid(proc.pid)
+        if pgid == proc.pid and pgid != os.getpgid(0):
+            os.killpg(pgid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+
+
+def stop_ue_gracefully(ue_proc, rl1_port=DEFAULT_RL1_PORT, timeout=DEFAULT_UE_STOP_TIMEOUT, connect_timeout=0.3):
+    """Gracefully stop UE so VulkanPSO.cache flushes cleanly before teardown.
+
+    Sequence:
+      1. Send `{"cmd":"quit"}\\n` to local RL1 control socket (short non-blocking timeout).
+      2. If UE has not exited promptly, send SIGTERM to the UE main process.
+      3. Wait up to `timeout` seconds for clean shutdown & PSO cache flush.
+      4. Only escalate to SIGKILL on the process group if UE is still alive after `timeout`.
+    """
+    if ue_proc is None or ue_proc.poll() is not None:
+        return {
+            "method": "already_exited",
+            "quit_sent": False,
+            "sigterm_sent": False,
+            "sigkill_sent": False,
+            "returncode": None if ue_proc is None else ue_proc.returncode,
+        }
+
+    total_timeout = max(0.0, float(timeout))
+    deadline = time.monotonic() + total_timeout
+    quit_sent = False
+    sigterm_sent = False
+    sigkill_sent = False
+
+    if rl1_port is not None:
+        try:
+            port = int(rl1_port)
+        except (TypeError, ValueError):
+            port = 0
+        if 1 <= port <= 65535:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=connect_timeout) as sock:
+                    sock.settimeout(connect_timeout)
+                    sock.sendall(RL1_QUIT_COMMAND)
+                    quit_sent = True
+            except OSError:
+                pass
+
+    try:
+        if quit_sent and ue_proc.poll() is None:
+            remaining = max(0.0, deadline - time.monotonic())
+            quit_grace = min(1.0, remaining * 0.35)
+            if quit_grace > 0:
+                try:
+                    ue_proc.wait(timeout=quit_grace)
+                except subprocess.TimeoutExpired:
+                    pass
+
+        if ue_proc.poll() is None:
+            try:
+                ue_proc.terminate()
+                sigterm_sent = True
+            except ProcessLookupError:
+                pass
+
+        if ue_proc.poll() is None:
+            remaining = max(0.0, deadline - time.monotonic())
+            if remaining > 0:
+                try:
+                    ue_proc.wait(timeout=remaining)
+                except subprocess.TimeoutExpired:
+                    pass
+
+        if ue_proc.poll() is None:
+            sigkill_sent = True
+            _sigkill_process_tree(ue_proc)
+            ue_proc.wait()
+    except KeyboardInterrupt:
+        if ue_proc.poll() is None:
+            _sigkill_process_tree(ue_proc)
+            ue_proc.wait()
+        raise
+
+    if sigkill_sent:
+        method = "sigkill"
+    elif sigterm_sent:
+        method = "sigterm"
+    elif quit_sent:
+        method = "rl1_quit"
+    else:
+        method = "already_exited"
+
+    return {
+        "method": method,
+        "quit_sent": quit_sent,
+        "sigterm_sent": sigterm_sent,
+        "sigkill_sent": sigkill_sent,
+        "returncode": ue_proc.returncode,
+    }
+
+
 @contextlib.contextmanager
-def child(args, env, directory, name):
+def child(args, env, directory, name, on_stop=None):
     with (directory / (name + ".log")).open("w") as output:
         p = subprocess.Popen(
             args,
@@ -136,18 +476,23 @@ def child(args, env, directory, name):
         try:
             yield p
         finally:
-            if name == "owner":
+            if on_stop is not None:
+                on_stop(p)
+            elif name == "owner":
                 (directory / "stop").touch()
                 try:
                     p.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     pass
             if p.poll() is None:
-                os.killpg(p.pid, signal.SIGTERM)
+                try:
+                    os.killpg(p.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
                 try:
                     p.wait(timeout=6)
                 except subprocess.TimeoutExpired:
-                    os.killpg(p.pid, signal.SIGKILL)
+                    _sigkill_process_tree(p)
                     p.wait()
 
 
@@ -255,34 +600,40 @@ def run_generation(args, mem, directory, generation, slots=3):
         mem[0x600:0x658] = bytes(0x58)
         init_ring_header(mem, w, h, fmt, generation, handles, slot_count=slots)
 
-        cache_dir = Path(os.environ.get("XIV_ASSET_CACHE_DIR") or DEFAULT_CACHE_DIR)
+        cache_dir, ue_saved_dir = resolve_cache_dirs(os.environ)
         cache_dir.mkdir(parents=True, exist_ok=True)
+        ue_saved_dir.mkdir(parents=True, exist_ok=True)
         ue_env = dict(
             env,
             RL_FPS=str(args.fps),
             RL_SHM="/dev/shm/ffxiv_renderlab.shm",
             RL_PROFILE="/dev/shm/ffxiv_renderlab.shm",
             XIV_ASSET_CACHE_DIR=str(cache_dir),
+            XIV_UE_SAVED_DIR=str(ue_saved_dir),
         )
-        ue = stack.enter_context(child(["bash", str(HERE / "ue.sh")], ue_env, gen_dir, "console"))
+        rl1_port = resolve_rl1_port(ue_env)
+        ue = stack.enter_context(
+            child(
+                ["bash", str(HERE / "ue.sh")],
+                ue_env,
+                gen_dir,
+                "console",
+                on_stop=lambda proc: stop_ue_gracefully(
+                    proc,
+                    rl1_port=rl1_port,
+                    timeout=DEFAULT_UE_STOP_TIMEOUT,
+                ),
+            )
+        )
         handle_hex = ",".join(f"{h_:x}" for h_ in handles)
         print(f"DXVK handles [{handle_hex}], {w}x{h} gen={generation} slots={slots}. Waiting for UE scene...", flush=True)
 
-        deadline = time.monotonic() + 240
-        while time.monotonic() < deadline:
-            check_health()
-            log = gen_dir / "ue.log"
-            if log.exists():
-                with log.open("rb") as stream:
-                    stream.seek(max(0, log.stat().st_size - 65536))
-                    tail = stream.read()
-                    if b"Scene snapshot committed revision=" in tail or b"Scene delta revision=" in tail:
-                        break
-            time.sleep(0.25)
-        else:
-            raise SystemExit("No scene updates. Check /renderlab sync on")
-
-        time.sleep(args.warmup)
+        wait_for_scene_and_bridge_ready(
+            gen_dir / "ue.log",
+            args.warmup,
+            settle=getattr(args, "warmup_settle", DEFAULT_WARMUP_SETTLE),
+            check_health=check_health,
+        )
         check_health()
 
         session = secrets.randbits(62) + 1
@@ -389,15 +740,31 @@ def run(args, mem, directory):
             break
 
 
-if __name__ == "__main__":
+def build_arg_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, default=HERE.parents[3] / "ffxiv-ue")
     parser.add_argument("--game", type=Path, default=Path.home() / "LinuxGames/ffxiv/game")
     parser.add_argument("--prefix", type=Path, default=Path.home() / ".eorzea/prefix")
     parser.add_argument("--fps", type=int, choices=range(1, 241), default=DEFAULT_FPS, metavar="1..240")
-    parser.add_argument("--warmup", type=float, default=20)
+    parser.add_argument(
+        "--warmup",
+        type=float,
+        default=DEFAULT_WARMUP,
+        help="Maximum safety timeout (seconds) waiting for UE BridgeReady after scene commit (default: 20)",
+    )
+    parser.add_argument(
+        "--warmup-settle",
+        type=float,
+        default=DEFAULT_WARMUP_SETTLE,
+        help="Brief settle buffer (seconds) after BridgeReady before activating the ring (default: 0.25)",
+    )
     parser.add_argument("--verify", action="store_true", help="Read back the first frame on a separate Wine D3D11 device")
     parser.add_argument("--check", action="store_true", help="Resolve the selected ELF and dependencies without opening the game")
+    return parser
+
+
+if __name__ == "__main__":
+    parser = build_arg_parser()
     args = parser.parse_args()
     args.executable = args.project.resolve() / "out/bridge-package/Linux/Fiendwater/Binaries/Linux/Fiendwater"
     if not args.executable.is_file() or not os.access(args.executable, os.X_OK) or not (args.game / "sqpack").is_dir():
@@ -405,6 +772,8 @@ if __name__ == "__main__":
     print(f"Fiendwater: {args.executable.resolve()}", flush=True)
     if not 0 <= args.warmup <= 240:
         parser.error("--warmup must be between 0 and 240 seconds")
+    if not 0 <= args.warmup_settle <= 10:
+        parser.error("--warmup-settle must be between 0 and 10 seconds")
     if not (args.prefix / "system.reg").exists():
         raise SystemExit("Use the running game's Wine prefix")
     if args.check:
