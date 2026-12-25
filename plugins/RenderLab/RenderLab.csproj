@@ -1,0 +1,13 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <AssemblyName>RenderLab</AssemblyName>
+    <RootNamespace>RenderLab</RootNamespace>
+    <Version>0.1.0.0</Version>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefaultItemExcludes>$(DefaultItemExcludes);wgpu-demo\**;wgpu-demo/**;obj\**;obj/**;bin\**;bin/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="TerraFX.Interop.Windows" Private="false" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,13 @@
+{
+  "Author": "AzurIce",
+  "Name": "RenderLab",
+  "Punchline": "同步 FF14 场景至独立 UE，测试 GPU 画面回传并保留原生界面",
+  "Description": "加载后自动通过本机双 TCP 同步场景与姿态。/renderlab 可启停本机 UE 与 GPU 桥（需部署 Linux 用户服务），「空」不注入，跳过原版 3D 独立生效，缺帧时仍保留跳过设置。支持 UE 后台收帧、GPU 替换、wgpu 和内置测试图。UE 页提供双 TCP 采样、帧链路曲线、耗时分布和渲染设置。/renderlab off 恢复原版画面。",
+  "ApplicableVersion": "any",
+  "Tags": [
+    "rendering",
+    "debug",
+    "wgpu"
+  ],
+  "AcceptsFeedback": false
+}
