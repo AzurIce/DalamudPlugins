@@ -126,6 +126,19 @@ static void CheckStainAndPolicy()
     Require(SceneSyncPolicy.HasMeaningfulChange(baseFrame, windChanged), "wind direction change triggers publish");
     var shelterChanged = baseFrame with { weather = baseFrame.weather! with { isCoveredFromRain = true } };
     Require(SceneSyncPolicy.HasMeaningfulChange(baseFrame, shelterChanged), "rain shelter toggle triggers publish");
+
+    // Verify keyLightDirection 4e-3f (~0.23 deg) deadzone suppresses <0.2 deg drift while >=0.3 deg publishes immediately
+    var keyLightBase = baseFrame with { keyLightDirection = [1f, 0f, 0f] };
+    float smallAngleRad = 0.195f * (MathF.PI / 180f); // ~3.4e-3 rad (< 0.2 deg)
+    var smallDrift = keyLightBase with { keyLightDirection = [MathF.Cos(smallAngleRad), MathF.Sin(smallAngleRad), 0f] };
+    float bigAngleRad = 0.30f * (MathF.PI / 180f); // ~5.2e-3 rad (>= 0.3 deg)
+    var bigDrift = keyLightBase with { keyLightDirection = [MathF.Cos(bigAngleRad), MathF.Sin(bigAngleRad), 0f] };
+    Require(!SceneSyncPolicy.HasMeaningfulChange(keyLightBase, smallDrift), "keyLightDirection drift < 0.2 deg (~3.4e-3) deduped");
+    Require(SceneSyncPolicy.HasMeaningfulChange(keyLightBase, bigDrift), "keyLightDirection drift >= 0.3 deg (~5.2e-3) triggers publish");
+    var policy = new SceneSyncPolicy { KeepaliveMs = 1000.0 };
+    Require(policy.ShouldPublish(keyLightBase, 1_000_000, forceImmediate: false), "initial keyLight frame publishes");
+    Require(!policy.ShouldPublish(smallDrift, 1_100_000, forceImmediate: false), "stationary <0.2 deg keyLight drift does not send 10Hz packet");
+    Require(policy.ShouldPublish(bigDrift, 1_200_000, forceImmediate: false), ">=0.3 deg keyLight shift publishes immediately");
 }
 
 static void CheckLineLights()

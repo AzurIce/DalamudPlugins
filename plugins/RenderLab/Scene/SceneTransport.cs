@@ -292,11 +292,9 @@ internal sealed class SceneTransport : IDisposable
             leftover.Return();
     }
 
-    internal static bool SameItem(PierItem a,PierItem b) => a.id==b.id && a.key==b.key && a.water==b.water &&
-        a.nativeLightAlpha==b.nativeLightAlpha && a.rangeMeters==b.rangeMeters && a.spotDegrees==b.spotDegrees &&
-        a.renderLightIntensity==b.renderLightIntensity && a.stainId==b.stainId &&
-        a.matrix.AsSpan().SequenceEqual(b.matrix) && a.rgb.AsSpan().SequenceEqual(b.rgb) &&
-        StainColor.SameTint(a.tintRgb, b.tintRgb);
+    internal static bool SameItem(PierItem a, PierItem b) =>
+        MovingBgPartTracker.SameNonTransformFields(a, b) &&
+        a.matrix.AsSpan().SequenceEqual(b.matrix);
 
     private static async Task Send(ChannelReader<Frame> source, int port, SendState state, CancellationToken stop)
     {
@@ -593,8 +591,19 @@ internal sealed class SceneTransport : IDisposable
                         {
                             var old = new Dictionary<int, PierItem>(baselineById);
                             var updates = new List<PierItem>();
+                            var nextBaseline = new Dictionary<int, PierItem>(snapshot.instances.Length);
                             foreach (var item in snapshot.instances)
-                                if (!old.Remove(item.id, out var previous) || !SameItem(item, previous)) updates.Add(item);
+                            {
+                                if (!old.Remove(item.id, out var previous) || !SameItem(item, previous))
+                                {
+                                    updates.Add(item);
+                                    nextBaseline[item.id] = item;
+                                }
+                                else
+                                {
+                                    nextBaseline[item.id] = previous;
+                                }
+                            }
                             var oldVfx = baseline.VfxList.ToDictionary(item => item.id);
                             var vfxUpdates = new List<VfxLayoutItem>();
                             foreach (var item in vfxList)
@@ -622,8 +631,8 @@ internal sealed class SceneTransport : IDisposable
                                 state.Commit(sceneEpoch, revision);
                             }
                             baselineById.Clear();
-                            for (int i = 0; i < snapshot.instances.Length; i++)
-                                baselineById[snapshot.instances[i].id] = snapshot.instances[i];
+                            foreach (var kv in nextBaseline)
+                                baselineById[kv.Key] = kv.Value;
                             baselineDirty = false;
                         }
                         baseline = snapshot;

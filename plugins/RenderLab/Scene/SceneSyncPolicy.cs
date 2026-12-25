@@ -190,7 +190,7 @@ internal sealed class SceneSyncPolicy
 
         if (!FloatArrayNear(a.position, b.position, 1e-4f) ||
             !FloatArrayNear(a.lookAt, b.lookAt, 1e-4f) ||
-            !FloatArrayNear(a.keyLightDirection, b.keyLightDirection, 1e-4f))
+            !FloatArrayNear(a.keyLightDirection, b.keyLightDirection, 4e-3f))
             return true;
 
         if (!SameProbe(a.envProbe, b.envProbe))

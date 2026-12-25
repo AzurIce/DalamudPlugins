@@ -20,8 +20,9 @@ internal static class LiveFixesChecks
         CheckDoorTimelineWakeAndVisibilityLoss();
         CheckDistanceTieringAndPrioritySlots();
         CheckOutdoorOrphanScanBudget();
+        CheckLocalLightNoiseTolerance();
         await CheckTransportPublishLayoutDelta();
-        Console.WriteLine("Live-fixes & Item 594 checks (skip3D bit 0x01, Timeline wake, fast visibility removal, compact pierAnim, distance tiering, outdoor scan budget) passed");
+        Console.WriteLine("Live-fixes & Item 594/650 checks (skip3D bit 0x01, Timeline wake, fast visibility removal, compact pierAnim, distance tiering, outdoor scan budget, local light noise tolerance) passed");
     }
 
     private static void CheckSkip3DVisibilityPolicy()
@@ -564,6 +565,111 @@ internal static class LiveFixesChecks
             "outdoor sweep throttled during 5s cooldown");
         Require(LayoutIdentityHash.ShouldScanOrphanBgObjects(isIndoorHousing: false, isInitialScan: false, sweepInProgress: false, nowSec: 6.5, nextOutdoorSweepSec: 6.0),
             "outdoor sweep resumes after 5s cooldown");
+    }
+
+    private static void CheckLocalLightNoiseTolerance()
+    {
+        static float[] Mat(float x, float y, float z) => [1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, x, y, z];
+
+        var lantern = new PierItem(
+            id: 501,
+            key: null,
+            matrix: Mat(12f, 2.5f, -8f),
+            water: false,
+            rgb: [4.0f, 2.0f, 0.5f],
+            rangeMeters: 10.0f,
+            spotDegrees: null,
+            nativeLightAlpha: 1.0f,
+            renderLightIntensity: 2.0f);
+
+        // 0.5% jitter on intensity, alpha, HDR rgb, and range must be suppressed (no pierDelta storm)
+        var jittered = lantern with
+        {
+            nativeLightAlpha = 1.005f,
+            renderLightIntensity = 2.010f,
+            rgb = [4.02f, 2.01f, 0.502f],
+            rangeMeters = 10.05f,
+        };
+        Require(MovingBgPartTracker.SameNonTransformFields(lantern, jittered), "0.5% lantern jitter suppressed in SameNonTransformFields");
+        Require(SceneTransport.SameItem(lantern, jittered), "0.5% lantern jitter suppressed in SceneTransport.SameItem");
+
+        // Real changes: on/off toggle, >=5% intensity/alpha change, color shift must immediately trigger update
+        var turnedOffNull = lantern with { renderLightIntensity = null };
+        var turnedOffZero = lantern with { renderLightIntensity = 0f };
+        var dimTurnedOn = turnedOffZero with { renderLightIntensity = 0.002f };
+        var brighter5Pct = lantern with { renderLightIntensity = 2.10f };
+        var alpha5Pct = lantern with { nativeLightAlpha = 1.05f };
+        var colorChanged = lantern with { rgb = [0.5f, 2.0f, 4.0f] };
+        Require(!MovingBgPartTracker.SameNonTransformFields(lantern, turnedOffNull) && !SceneTransport.SameItem(lantern, turnedOffNull),
+            "light off (null) triggers update");
+        Require(!MovingBgPartTracker.SameNonTransformFields(lantern, turnedOffZero) && !SceneTransport.SameItem(lantern, turnedOffZero),
+            "light off (0) triggers update");
+        Require(!MovingBgPartTracker.SameNonTransformFields(turnedOffZero, dimTurnedOn) && !SceneTransport.SameItem(turnedOffZero, dimTurnedOn),
+            "dim light on (0 -> 0.002) triggers update despite 0.005 absolute floor");
+        Require(!MovingBgPartTracker.SameNonTransformFields(lantern, brighter5Pct) && !SceneTransport.SameItem(lantern, brighter5Pct),
+            ">=5% intensity change triggers update");
+        Require(!MovingBgPartTracker.SameNonTransformFields(lantern, alpha5Pct) && !SceneTransport.SameItem(lantern, alpha5Pct),
+            ">=5% nativeLightAlpha change triggers update");
+        Require(!MovingBgPartTracker.SameNonTransformFields(lantern, colorChanged) && !SceneTransport.SameItem(lantern, colorChanged),
+            "light color change triggers update");
+
+        // Stationary Shirogane-like scene with 124 jittering lanterns must reach StaticStable and back off to 2.5s
+        var tracker = new MovingBgPartTracker();
+        var deltaOut = new List<PierItem>(16);
+        var emptyDescs = new Dictionary<int, BgPartScanDescriptor>();
+        var emptyPtrs = new HashSet<nint>();
+
+        PierSnapshot MakeLanternField(float scale)
+        {
+            var items = new PierItem[124];
+            for (int i = 0; i < items.Length; i++)
+            {
+                items[i] = new PierItem(
+                    id: 1000 + i,
+                    key: null,
+                    matrix: Mat(i * 1.5f, 2f, -3f),
+                    water: false,
+                    rgb: [4.0f * scale, 2.0f * scale, 0.5f * scale],
+                    rangeMeters: 10.0f,
+                    spotDegrees: null,
+                    nativeLightAlpha: 1.0f * scale,
+                    renderLightIntensity: 2.0f * scale);
+            }
+            return new PierSnapshot(641, 1, "bg/ffxiv/est_e1/hou/e1h1", items, []);
+        }
+
+        var snap0 = MakeLanternField(1.000f);
+        Require(tracker.ReconcileFullScan(null, snap0, emptyDescs, emptyPtrs, 1.0, deltaOut) == FullScanReconcileResult.PublishFullAndResetBackoff,
+            "initial lantern field publishes full");
+
+        int stableScans = 0;
+        var snap1 = MakeLanternField(1.005f);
+        Require(tracker.ReconcileFullScan(snap0, snap1, emptyDescs, emptyPtrs, 1.5, deltaOut) == FullScanReconcileResult.StaticStable,
+            "0.5% lantern jitter stays StaticStable on scan 1");
+        stableScans++;
+
+        var snap2 = MakeLanternField(0.996f);
+        Require(tracker.ReconcileFullScan(snap1, snap2, emptyDescs, emptyPtrs, 2.0, deltaOut) == FullScanReconcileResult.StaticStable,
+            "-0.4% lantern jitter stays StaticStable on scan 2");
+        stableScans++;
+        Require(LayoutIdentityHash.PierScanIntervalMs(stableScans) == 2500.0,
+            "stationary lantern jitter backs off cleanly from 500ms to 2500ms");
+
+        // Slow monotonic ramp (+0.4% per scan -> 1.004 -> 1.008 -> 1.012) must NOT silently drift past 1% vs published baseline!
+        var ramp1 = MakeLanternField(1.004f);
+        Require(tracker.ReconcileFullScan(snap2, ramp1, emptyDescs, emptyPtrs, 4.5, deltaOut) == FullScanReconcileResult.StaticStable,
+            "+0.4% ramp still within 1% of published baseline 1.000");
+        var ramp2 = MakeLanternField(1.008f);
+        Require(tracker.ReconcileFullScan(ramp1, ramp2, emptyDescs, emptyPtrs, 7.0, deltaOut) == FullScanReconcileResult.StaticStable,
+            "+0.8% ramp still within 1% of published baseline 1.000");
+        var ramp3 = MakeLanternField(1.012f);
+        Require(tracker.ReconcileFullScan(ramp2, ramp3, emptyDescs, emptyPtrs, 9.5, deltaOut) == FullScanReconcileResult.PublishFullAndResetBackoff,
+            "+1.2% cumulative ramp exceeds 1% of published baseline 1.000 and publishes");
+
+        // Genuine >=5% change or turn-off immediately resets backoff and publishes full
+        var snapBright = MakeLanternField(1.055f);
+        Require(tracker.ReconcileFullScan(ramp3, snapBright, emptyDescs, emptyPtrs, 10.0, deltaOut) == FullScanReconcileResult.PublishFullAndResetBackoff,
+            ">=5% lantern brightness jump publishes immediately");
     }
 
     private static async Task CheckTransportPublishLayoutDelta()

@@ -238,16 +238,48 @@ internal sealed class MovingBgPartTracker
         return false;
     }
 
+    public const float LightRelativeTolerance = 0.01f;
+    public const float LightAbsoluteFloor = 0.005f;
+
+    internal static bool SameLightScalar(float? a, float? b)
+    {
+        if (a.HasValue != b.HasValue) return false;
+        if (!a.HasValue) return true;
+        float x = a.Value;
+        float y = b!.Value;
+        if (x == y) return true;
+        if (!float.IsFinite(x) || !float.IsFinite(y)) return false;
+        if ((x > 0f) != (y > 0f)) return false;
+        return MathF.Abs(x - y) <= MathF.Max(LightAbsoluteFloor, MathF.Max(MathF.Abs(x), MathF.Abs(y)) * LightRelativeTolerance);
+    }
+
+    internal static bool SameLightRgb(float[]? a, float[]? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++)
+        {
+            float x = a[i];
+            float y = b[i];
+            if (x == y) continue;
+            if (!float.IsFinite(x) || !float.IsFinite(y)) return false;
+            if ((x > 0f) != (y > 0f)) return false;
+            if (MathF.Abs(x - y) > MathF.Max(LightAbsoluteFloor, MathF.Max(MathF.Abs(x), MathF.Abs(y)) * LightRelativeTolerance))
+                return false;
+        }
+        return true;
+    }
+
     public static bool SameNonTransformFields(PierItem a, PierItem b) =>
         a.id == b.id &&
         a.key == b.key &&
         a.water == b.water &&
-        a.nativeLightAlpha == b.nativeLightAlpha &&
-        a.rangeMeters == b.rangeMeters &&
-        a.spotDegrees == b.spotDegrees &&
-        a.renderLightIntensity == b.renderLightIntensity &&
+        SameLightScalar(a.nativeLightAlpha, b.nativeLightAlpha) &&
+        SameLightScalar(a.rangeMeters, b.rangeMeters) &&
+        SameLightScalar(a.spotDegrees, b.spotDegrees) &&
+        SameLightScalar(a.renderLightIntensity, b.renderLightIntensity) &&
         a.stainId == b.stainId &&
-        a.rgb.AsSpan().SequenceEqual(b.rgb) &&
+        SameLightRgb(a.rgb, b.rgb) &&
         StainColor.SameTint(a.tintRgb, b.tintRgb);
 
     /// <summary>
@@ -664,6 +696,16 @@ internal sealed class MovingBgPartTracker
         {
             syncDeltaOut.Clear();
             return FullScanReconcileResult.PublishFullAndResetBackoff;
+        }
+
+        // Preserve the last published item for entries whose sub-threshold noise was suppressed,
+        // so slow monotonic dawn/dusk light ramps cannot silently drift past tolerance without syncing.
+        for (int i = 0; i < next.instances.Length; i++)
+        {
+            var prevItem = previous.instances[i];
+            var nextItem = next.instances[i];
+            if (!ReferenceEquals(prevItem, nextItem) && !MatrixChanged(prevItem.matrix, nextItem.matrix, TransformEpsilon))
+                next.instances[i] = prevItem;
         }
 
         return FullScanReconcileResult.StaticStable;

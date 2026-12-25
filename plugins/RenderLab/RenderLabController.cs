@@ -560,7 +560,7 @@ internal sealed unsafe class RenderLabController : IDisposable
 
         if (source == RenderMode.Gpu)
         {
-            uploaded = !gpuPaused && GpuFresh && gpu.Blit(d3dContext, backBufferD3D, bbDesc);
+            uploaded = !gpuPaused && output == RenderMode.Gpu && gpu.Blit(d3dContext, backBufferD3D, bbDesc);
             if (uploaded)
                 RecordFf14PresentTiming(Samples.NowUs, FrameworkSequence);
         }

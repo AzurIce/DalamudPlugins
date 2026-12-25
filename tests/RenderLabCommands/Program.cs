@@ -192,7 +192,45 @@ internal static unsafe class Program
         Check(GC.GetAllocatedBytesForCurrentThread() == before);
         Check(commands.DiagnosticErrors == 0);
         Check(refs == 0 && commands.Frames == 10201 && commands.Dispatches == clears + thrown);
-        Console.WriteLine("10000 batches with no managed allocations, exact pass-through and balanced COM references.");
+
+        // Regression test (Item 650 root cause B): render thread outrunning main thread keeps the same
+        // FrameworkSequence across consecutive ProcessCommands batches; every batch must Blit once (0 missed Blits),
+        // while multiple TrySubmit() calls inside a single batch remain strictly deduplicated.
+        var sameFrame = new RenderCommands();
+        var batch1First = false;
+        var batch1Second = true;
+        var batch2First = false;
+        var batch4First = false;
+        void ProcessSameFrame(ImmediateContext.Delegates.ProcessCommands action, ulong seq) =>
+            sameFrame.Process(action, kernel, entries, 2, request, device, (nint)textures, seq);
+        ProcessSameFrame((_, _, _) =>
+        {
+            Check(sameFrame.Clear(original, contexts, view, rgba, api.Context) == buffer);
+            batch1First = sameFrame.TrySubmit();
+            batch1Second = sameFrame.TrySubmit();
+        }, 42);
+        ProcessSameFrame((_, _, _) =>
+        {
+            Check(sameFrame.Clear(original, contexts, view, rgba, api.Context) == buffer);
+            batch2First = sameFrame.TrySubmit();
+        }, 42);
+        Check(batch1First && !batch1Second && batch2First);
+        Check(sameFrame.Matches == 2 && sameFrame.Frames == 2 && sameFrame.ActiveRequest == null);
+        try
+        {
+            ProcessSameFrame((_, _, _) => throw new InvalidOperationException("batch abort"), 42);
+            throw new Exception("Lost batch abort exception");
+        }
+        catch (InvalidOperationException) { }
+        Check(sameFrame.ActiveRequest == null);
+        ProcessSameFrame((_, _, _) =>
+        {
+            Check(sameFrame.Clear(original, contexts, view, rgba, api.Context) == buffer);
+            batch4First = sameFrame.TrySubmit();
+        }, 42);
+        Check(batch4First && sameFrame.Matches == 3 && sameFrame.Frames == 3 && sameFrame.ActiveRequest == null && refs == 0);
+
+        Console.WriteLine("10000 batches with no managed allocations, exact pass-through, per-batch TrySubmit regression, and balanced COM references.");
     }
 
     private static void RejectDevice(nint device)

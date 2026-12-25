@@ -15,12 +15,12 @@ internal sealed unsafe class RenderCommands
         public ImmediateContext* Context;
         public nint Texture;
         public ulong Frame;
+        public bool Submitted;
     }
 
     [ThreadStatic] private static Batch active;
     private long diagnosticErrors;
     private long observed, dispatches, inBatch, onContext, matches, frames;
-    private ulong lastFrame = ulong.MaxValue;
 
     public long DiagnosticErrors => Volatile.Read(ref diagnosticErrors);
     public long Observed => Volatile.Read(ref observed);
@@ -96,8 +96,9 @@ internal sealed unsafe class RenderCommands
 
     public bool TrySubmit()
     {
-        if (active.Owner != this || Interlocked.Exchange(ref lastFrame, active.Frame) == active.Frame)
+        if (active.Owner != this || active.Submitted)
             return false;
+        active.Submitted = true;
         Interlocked.Increment(ref frames);
         return true;
     }
