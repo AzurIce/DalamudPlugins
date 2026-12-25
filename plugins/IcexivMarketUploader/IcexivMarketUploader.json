@@ -1,0 +1,10 @@
+{
+  "Author": "AzurIce",
+  "Name": "icexiv-market-uploader",
+  "Punchline": "把市场板完整观测上报到 icexiv market 服务器。",
+  "Description": "被动观察挂单分包、近期成交和查询开始包，收齐并校验后把完整物品观测（挂单快照 + 最近成交窗口）POST 到配置的 icexiv market 服务器。不主动搜索市场，不修改游戏数据，也不影响 Dalamud 自带的 Universalis 上传设置。命令：/icexivmarketuploader（短命令 /imupl）status | on/off | upload on/off | url <地址> | raw on/off | reports on/off。",
+  "ApplicableVersion": "any",
+  "Tags": ["market", "uploader"],
+  "LoadRequiredState": 0,
+  "AcceptsFeedback": false
+}

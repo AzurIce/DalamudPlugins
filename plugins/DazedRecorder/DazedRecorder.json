@@ -1,0 +1,7 @@
+{
+  "Author": "AzurIce",
+  "Name": "Dazed Recorder",
+  "Punchline": "Record your own Dazed and cheer emote playback for local analysis.",
+  "Description": "Use /dazedrec start [Emote ID], mark, and stop to export a short local playback trace.",
+  "Tags": ["emote", "diagnostics"]
+}

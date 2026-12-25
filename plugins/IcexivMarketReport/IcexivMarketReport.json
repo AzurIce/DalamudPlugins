@@ -1,0 +1,10 @@
+{
+  "Author": "AzurIce",
+  "Name": "icexiv-market-report",
+  "Punchline": "记录市场板原始事件与组装后的上报数据，不发送网络请求。",
+  "Description": "被动观察挂单分包、近期成交、购买确认和税率。收齐并校验后将待上报 JSON 输出到 Dalamud 日志；不上传、不主动查询、不改变 Dalamud 自带的 Universalis 上传设置。日志含角色标识与玩家姓名，请勿未经脱敏分享。命令：/icexivmarketreport",
+  "ApplicableVersion": "any",
+  "Tags": ["market", "diagnostics", "logging"],
+  "LoadRequiredState": 0,
+  "AcceptsFeedback": false
+}

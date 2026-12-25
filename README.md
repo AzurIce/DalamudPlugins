@@ -8,6 +8,12 @@ Monorepo for AzurIce's Dalamud plugins.
 - [EorzeaShot](plugins/EorzeaShot)
 - [TouchPad](plugins/TouchPad)
 - [API Bridge](plugins/ApiBridge)
+- [Dazed Recorder](plugins/DazedRecorder) — local developer plugin for recording `/dazed`.
+- [icexiv-market-report](plugins/IcexivMarketReport) — local market-event and
+  prepared-report logs; no uploads.
+- [icexiv-market-uploader](plugins/IcexivMarketUploader) — uploads complete
+  market-item observations to the icexiv market server.
+- [RenderLab](plugins/RenderLab) — local scene sync, UE rendering controls and GPU frame replacement.
 
 ## Libraries
 
@@ -25,6 +31,13 @@ the Dalamud reference directory in CI or custom environments.
 ```text
 dotnet restore DalamudPlugins.sln
 dotnet build DalamudPlugins.sln --configuration Release --no-restore
+```
+
+Market report assembly and JSON contract regression tests run without a game
+process or native hooks:
+
+```text
+dotnet run --project tests/IcexivMarketReport.Tests --configuration Release --property:Platform=x64
 ```
 
 Release builds use DalamudPackager and place each installable `latest.zip`

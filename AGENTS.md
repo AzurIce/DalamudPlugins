@@ -16,6 +16,8 @@ Current publication identities are:
 - `EorzeaShot` / EorzeaShot
 - `TouchPad` / TouchPad
 - `ApiBridge` / API Bridge
+- `IcexivMarketReport` / icexiv-market-report
+- `IcexivMarketUploader` / icexiv-market-uploader
 
 Do not add an `Xiv` prefix merely for consistency. Display names may contain
 spaces while `InternalName`, assembly name, project name, and namespace must

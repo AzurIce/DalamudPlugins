@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../plugins/IcexivMarketReport/Models/*.cs" Link="Models/%(Filename)%(Extension)" />
+    <Compile Include="../../plugins/IcexivMarketReport/Services/MarketReportProcessor.cs" Link="MarketReportProcessor.cs" />
+    <Compile Include="../../plugins/IcexivMarketReport/Services/ReportJson.cs" Link="ReportJson.cs" />
+  </ItemGroup>
+</Project>

@@ -16,6 +16,8 @@ on:
           - EorzeaShot
           - TouchPad
           - ApiBridge
+          - IcexivMarketReport
+          - IcexivMarketUploader
 
 permissions:
   contents: write
@@ -83,6 +85,9 @@ jobs:
 
       - name: Build
         run: dotnet build DalamudPlugins.sln --configuration Release --no-restore
+
+      - name: Test market report assembly
+        run: dotnet tests/IcexivMarketReport.Tests/bin/x64/Release/net10.0/IcexivMarketReport.Tests.dll
 
       - name: Create release from pushed tag
         if: github.event_name == 'push'

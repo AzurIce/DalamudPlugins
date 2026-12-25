@@ -6,25 +6,49 @@
       "internalName": "GilTracker",
       "project": "plugins/GilTracker/GilTracker.csproj",
       "repoPath": "plugins/GilTracker",
-      "categoryTags": ["utility"]
+      "categoryTags": [
+        "utility"
+      ]
     },
     {
       "internalName": "EorzeaShot",
       "project": "plugins/EorzeaShot/EorzeaShot.csproj",
       "repoPath": "plugins/EorzeaShot",
-      "categoryTags": ["utility"]
+      "categoryTags": [
+        "utility"
+      ]
     },
     {
       "internalName": "TouchPad",
       "project": "plugins/TouchPad/TouchPad.csproj",
       "repoPath": "plugins/TouchPad",
-      "categoryTags": ["utility"]
+      "categoryTags": [
+        "utility"
+      ]
     },
     {
       "internalName": "ApiBridge",
       "project": "plugins/ApiBridge/ApiBridge.csproj",
       "repoPath": "plugins/ApiBridge",
-      "categoryTags": ["other"]
+      "categoryTags": [
+        "other"
+      ]
+    },
+    {
+      "internalName": "IcexivMarketReport",
+      "project": "plugins/IcexivMarketReport/IcexivMarketReport.csproj",
+      "repoPath": "plugins/IcexivMarketReport",
+      "categoryTags": [
+        "other"
+      ]
+    },
+    {
+      "internalName": "IcexivMarketUploader",
+      "project": "plugins/IcexivMarketUploader/IcexivMarketUploader.csproj",
+      "repoPath": "plugins/IcexivMarketUploader",
+      "categoryTags": [
+        "utility"
+      ]
     }
   ]
 }
