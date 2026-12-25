@@ -3,8 +3,16 @@
 .direnv/
 **/bin/
 **/obj/
+**/target/
 *.user
 *.suo
 *.nupkg
+*.dll
+*.pdb
+*.so
+*.exe
+*.log
+*.tmp
 __pycache__/
+.pytest_cache/
 _site/

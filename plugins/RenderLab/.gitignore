@@ -1,0 +1,17 @@
+# Build outputs and native/Rust caches
+bin/
+obj/
+wgpu-demo/target/
+gpu-bridge/*.so
+gpu-bridge/*.exe
+gpu-bridge/*.new
+*.dll
+*.pdb
+*.so
+*.exe
+
+# Logs, temp files, and Python caches
+*.log
+*.tmp
+__pycache__/
+.pytest_cache/
