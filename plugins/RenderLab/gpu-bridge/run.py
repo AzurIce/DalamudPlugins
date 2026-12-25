@@ -30,7 +30,9 @@ DEFAULT_FPS = 120
 DEFAULT_WARMUP = 20.0
 DEFAULT_WARMUP_SETTLE = 0.25
 DEFAULT_RL1_PORT = 47164
-DEFAULT_UE_STOP_TIMEOUT = 4.0
+DEFAULT_UE_QUIT_TIMEOUT = 8.0
+DEFAULT_UE_SIGTERM_TIMEOUT = 2.5
+DEFAULT_UE_STOP_TIMEOUT = DEFAULT_UE_QUIT_TIMEOUT + DEFAULT_UE_SIGTERM_TIMEOUT
 RL1_QUIT_COMMAND = b'{"cmd":"quit"}\n'
 
 BRIDGE_READY_RE = re.compile(
@@ -371,14 +373,25 @@ def _sigkill_process_tree(proc):
             pass
 
 
-def stop_ue_gracefully(ue_proc, rl1_port=DEFAULT_RL1_PORT, timeout=DEFAULT_UE_STOP_TIMEOUT, connect_timeout=0.3):
+def stop_ue_gracefully(
+    ue_proc,
+    rl1_port=DEFAULT_RL1_PORT,
+    timeout=DEFAULT_UE_STOP_TIMEOUT,
+    connect_timeout=0.3,
+    quit_timeout=None,
+):
     """Gracefully stop UE so VulkanPSO.cache flushes cleanly before teardown.
 
-    Sequence:
-      1. Send `{"cmd":"quit"}\\n` to local RL1 control socket (short non-blocking timeout).
-      2. If UE has not exited promptly, send SIGTERM to the UE main process.
-      3. Wait up to `timeout` seconds for clean shutdown & PSO cache flush.
-      4. Only escalate to SIGKILL on the process group if UE is still alive after `timeout`.
+    Under NixOS `ue-runtime` (`steam-run` / `bwrap`), sending SIGTERM to `ue_proc`
+    tears down the bwrap namespace before `Fiendwater` finishes writing its ~10 MB
+    `VulkanPSO.cache`. Therefore:
+      1. Send `{"cmd":"quit"}\\n` to local RL1 control socket (short timeout) and read
+         any immediate ack.
+      2. If TCP quit succeeded, wait up to `DEFAULT_UE_QUIT_TIMEOUT` (8.0s by default)
+         for UE to exit on its own WITHOUT sending SIGTERM to `bwrap`.
+      3. Only if TCP quit fails or the quit wait expires while UE is still alive,
+         escalate to SIGTERM and wait up to `DEFAULT_UE_SIGTERM_TIMEOUT` (2.5s).
+      4. Only escalate to SIGKILL on the process group if UE is still alive afterward.
     """
     if ue_proc is None or ue_proc.poll() is not None:
         return {
@@ -390,7 +403,6 @@ def stop_ue_gracefully(ue_proc, rl1_port=DEFAULT_RL1_PORT, timeout=DEFAULT_UE_ST
         }
 
     total_timeout = max(0.0, float(timeout))
-    deadline = time.monotonic() + total_timeout
     quit_sent = False
     sigterm_sent = False
     sigkill_sent = False
@@ -406,13 +418,20 @@ def stop_ue_gracefully(ue_proc, rl1_port=DEFAULT_RL1_PORT, timeout=DEFAULT_UE_ST
                     sock.settimeout(connect_timeout)
                     sock.sendall(RL1_QUIT_COMMAND)
                     quit_sent = True
+                    with contextlib.suppress(OSError):
+                        sock.recv(256)
             except OSError:
                 pass
 
+    deadline = time.monotonic() + total_timeout
     try:
         if quit_sent and ue_proc.poll() is None:
             remaining = max(0.0, deadline - time.monotonic())
-            quit_grace = min(1.0, remaining * 0.35)
+            if quit_timeout is not None:
+                quit_grace = min(remaining, max(0.0, float(quit_timeout)))
+            else:
+                sigterm_reserve = min(DEFAULT_UE_SIGTERM_TIMEOUT, remaining * 0.30)
+                quit_grace = max(0.0, remaining - sigterm_reserve)
             if quit_grace > 0:
                 try:
                     ue_proc.wait(timeout=quit_grace)
@@ -428,9 +447,10 @@ def stop_ue_gracefully(ue_proc, rl1_port=DEFAULT_RL1_PORT, timeout=DEFAULT_UE_ST
 
         if ue_proc.poll() is None:
             remaining = max(0.0, deadline - time.monotonic())
-            if remaining > 0:
+            sigterm_wait = remaining if quit_sent else min(remaining, DEFAULT_UE_SIGTERM_TIMEOUT)
+            if sigterm_wait > 0:
                 try:
-                    ue_proc.wait(timeout=remaining)
+                    ue_proc.wait(timeout=sigterm_wait)
                 except subprocess.TimeoutExpired:
                     pass
 

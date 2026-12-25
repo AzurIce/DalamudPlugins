@@ -390,6 +390,47 @@ class GracefulUeShutdownTests(unittest.TestCase):
             self.assertFalse(res["sigkill_sent"])
             self.assertEqual(proc.poll(), 0)
 
+    def test_stop_ue_gracefully_waits_for_slow_pso_flush_before_sigterm(self):
+        self.assertGreaterEqual(run.DEFAULT_UE_QUIT_TIMEOUT, 8.0)
+        self.assertGreaterEqual(run.DEFAULT_UE_STOP_TIMEOUT, 10.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = Path(tmp) / "ready"
+            quit_flag = Path(tmp) / "quit"
+            sigterm_flag = Path(tmp) / "sigterm"
+            port, received, thread = self._start_mock_rl1_server(
+                on_payload=lambda data: quit_flag.write_bytes(data)
+            )
+            proc = self._spawn_python_child(
+                "import pathlib, signal, sys, time\n"
+                "def on_term(signum, frame):\n"
+                f"    pathlib.Path({str(sigterm_flag)!r}).write_text('premature_sigterm')\n"
+                "    sys.exit(143)\n"
+                "signal.signal(signal.SIGTERM, on_term)\n"
+                f"pathlib.Path({str(ready)!r}).write_text('ok')\n"
+                f"q = pathlib.Path({str(quit_flag)!r})\n"
+                "while not q.exists():\n"
+                "    time.sleep(0.02)\n"
+                "# Simulate ~1.3s VulkanPSO.cache flush (> old 1.0s cap) inside bwrap\n"
+                "time.sleep(1.3)\n"
+                "sys.exit(0)\n"
+            )
+            try:
+                self._wait_file(ready)
+                res = run.stop_ue_gracefully(proc, rl1_port=port)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                thread.join(timeout=2.0)
+
+            self.assertEqual(received, [b'{"cmd":"quit"}\n'])
+            self.assertFalse(sigterm_flag.exists())
+            self.assertEqual(res["method"], "rl1_quit")
+            self.assertTrue(res["quit_sent"])
+            self.assertFalse(res["sigterm_sent"])
+            self.assertFalse(res["sigkill_sent"])
+            self.assertEqual(proc.poll(), 0)
+
 
 class UeLaunchScriptTests(unittest.TestCase):
     def _run_ue_sh_stub(self, tmp_dir, env_overrides=None, extra_args=()):

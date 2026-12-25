@@ -100,7 +100,7 @@ def supervise(client, listener, fps):
         if process.poll() is None:
             process.terminate()
             try:
-                process.wait(timeout=10)
+                process.wait(timeout=12)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
