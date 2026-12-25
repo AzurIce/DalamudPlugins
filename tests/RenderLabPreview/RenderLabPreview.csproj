@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Nullable>annotations</Nullable>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RenderLab>../../plugins/RenderLab</RenderLab>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Dalamud.Bindings.ImGui" HintPath="$(DALAMUD_HOME)/Dalamud.Bindings.ImGui.dll" />
+    <None Include="$(DALAMUD_HOME)/cimgui.dll" Link="cimgui.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="$(RenderLab)/Windows/*.cs;$(RenderLab)/RenderMode.cs;$(RenderLab)/GpuRingProtocol.cs;$(RenderLab)/GpuStats.cs;$(RenderLab)/Scene/BridgeMetrics.cs;$(RenderLab)/Scene/CrowdBinaryProtocol.cs;$(RenderLab)/Scene/CrowdScheduler.cs;$(RenderLab)/Scene/LiveSky.cs;$(RenderLab)/Scene/LiveWrinkles.cs;$(RenderLab)/Scene/VfxStreamProtocol.cs;$(RenderLab)/Scene/LiveVfxTracker.cs" />
+  </ItemGroup>
+</Project>

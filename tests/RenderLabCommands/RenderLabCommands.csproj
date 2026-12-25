@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="FFXIVClientStructs" HintPath="$(DALAMUD_HOME)/FFXIVClientStructs.dll" />
+    <Reference Include="TerraFX.Interop.Windows" HintPath="$(DALAMUD_HOME)/TerraFX.Interop.Windows.dll" />
+    <Compile Include="../../plugins/RenderLab/D3D11Clear.cs" />
+    <Compile Include="../../plugins/RenderLab/D3D11Interop.cs" />
+    <Compile Include="../../plugins/RenderLab/RenderCommands.cs" />
+    <Compile Include="../../plugins/RenderLab/RenderMode.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/LiveSky.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/LiveWrinkles.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/CrowdBinaryProtocol.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/SceneVisibilityPolicy.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/LiveBodyPose.cs" />
+  </ItemGroup>
+</Project>

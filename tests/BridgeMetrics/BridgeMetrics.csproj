@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../plugins/RenderLab/Scene/BridgeMetrics.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/SendState.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/LiveSky.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/LiveEnvState.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/ProbeIndex.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/SceneCommand.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/CrowdBinaryProtocol.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/CrowdScheduler.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/VfxStreamProtocol.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/LiveVfx.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/LiveWrinkles.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/LiveVfxTracker.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/SceneProtocol.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/SceneSyncPolicy.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/LayoutIdentityHash.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/SceneVisibilityPolicy.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/MovingBgPartTracker.cs" />
+    <Compile Include="../../plugins/RenderLab/Scene/SceneTransport.cs" />
+    <Compile Include="../../plugins/RenderLab/LocalRuntime.cs" />
+    <Compile Include="../../plugins/RenderLab/RenderMode.cs" />
+    <Compile Include="../../plugins/RenderLab/Windows/MetricHistory.cs" />
+    <Compile Include="../../plugins/RenderLab/GpuRingProtocol.cs" />
+    <Compile Include="../../plugins/RenderLab/GpuStats.cs" />
+    <Compile Include="../../plugins/RenderLab/SharedFrameBridge.cs" />
+  </ItemGroup>
+</Project>
