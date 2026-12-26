@@ -8,11 +8,13 @@ internal static unsafe class WorldSkipChecks
     {
         TestViewBatchClassification();
         TestPredicates();
+        TestApricotWorldParticleFilter();
+        TestRenderRequestVfxToggle();
         TestSignatureParsingAndUniqueness();
         TestRipRelativeResolution();
         TestResetJobList();
         TestBackBufferClearHelpers();
-        Console.WriteLine("WorldSkipChecks passed: view batch routing, strict AOB uniqueness, RIP resolution, JobList reset, and BackBuffer clear command formatting.");
+        Console.WriteLine("WorldSkipChecks passed: view batch routing, Apricot 13-pass world-particle filter, strict AOB uniqueness, RIP resolution, JobList reset, and BackBuffer clear command formatting.");
     }
 
     private static void TestViewBatchClassification()
@@ -61,6 +63,99 @@ internal static unsafe class WorldSkipChecks
         Program.Check(!WorldSkipPolicy.HasValidDistortionTargets(0, 0, 0x2000, 0x3000));
         Program.Check(WorldSkipPolicy.HasValidDistortionTargets(0, 0x1000, 0x2000, 0));
         Program.Check(WorldSkipPolicy.HasValidDistortionTargets(2, 0, 0, 0));
+    }
+
+    private static void TestApricotWorldParticleFilter()
+    {
+        // Verify layer routing matches 0x142160778: Layers 1..8 (View 0x19) and 10 (View 0x55) kept;
+        // Layers 0 (View 0x1E world), 9 (View 0x1E post-tone), 11 (View 0x00) dropped.
+        Program.Check(!WorldSkipPolicy.IsPreservedApricotLayer(0));
+        for (int layer = 1; layer <= 8; layer++)
+            Program.Check(WorldSkipPolicy.IsPreservedApricotLayer(layer));
+        Program.Check(!WorldSkipPolicy.IsPreservedApricotLayer(9));
+        Program.Check(WorldSkipPolicy.IsPreservedApricotLayer(10));
+        Program.Check(!WorldSkipPolicy.IsPreservedApricotLayer(11));
+        Program.Check(!WorldSkipPolicy.IsPreservedApricotLayer(-1));
+
+        // Allocate synthetic ApricotPool covering 0x00000..0x7A030 + 13 passCounts
+        byte* pool = (byte*)NativeMemory.AllocZeroed(0x7A040);
+        uint* passCounts = (uint*)NativeMemory.AllocZeroed((nuint)(WorldSkipPolicy.ApricotPassCount * sizeof(uint)));
+        try
+        {
+            static void SetEmitterLayer(byte* p, uint idx, int layerId) =>
+                *(int*)(p + WorldSkipPolicy.ApricotEmitterLayerIdBaseOffset + idx * WorldSkipPolicy.ApricotEmitterStride) = layerId;
+
+            static ulong MakeItem(uint sortBits, uint emitterIdx) =>
+                ((ulong)emitterIdx << 32) | sortBits;
+
+            SetEmitterLayer(pool, 1, 0);   // Main world 3D VFX (DROP)
+            SetEmitterLayer(pool, 2, 1);   // UI-3D slot 0 (KEEP)
+            SetEmitterLayer(pool, 3, 9);   // Main post-tone VFX (DROP)
+            SetEmitterLayer(pool, 4, 10);  // Offscreen UI VFX (KEEP)
+            SetEmitterLayer(pool, 5, 11);  // Shadow/world (DROP)
+            SetEmitterLayer(pool, 6, 8);   // UI-3D slot 7 (KEEP)
+
+            // Pass 0: mixed world + UI-3D + out-of-range emitterIdx
+            ulong* p0 = (ulong*)(pool + WorldSkipPolicy.ApricotPassItemsBaseOffset + 0 * WorldSkipPolicy.ApricotPassItemsStride);
+            p0[0] = MakeItem(0x11111111u, 1);    // drop (Layer 0)
+            p0[1] = MakeItem(0x22222222u, 2);    // keep (Layer 1)
+            p0[2] = MakeItem(0x33333333u, 3);    // drop (Layer 9)
+            p0[3] = MakeItem(0x44444444u, 4);    // keep (Layer 10)
+            p0[4] = MakeItem(0x55555555u, 9999); // drop (out-of-range idx)
+            passCounts[0] = 5;
+
+            // Pass 12 (+0x76000, drawn by 0x1403B8C30): mixed Layer 0, Layer 8, Layer 11
+            ulong* p12 = (ulong*)(pool + WorldSkipPolicy.ApricotPassItemsBaseOffset + 12 * WorldSkipPolicy.ApricotPassItemsStride);
+            p12[0] = MakeItem(0xAAAAAAAAu, 1); // drop (Layer 0)
+            p12[1] = MakeItem(0xBBBBBBBBu, 6); // keep (Layer 8)
+            p12[2] = MakeItem(0xCCCCCCCCu, 5); // drop (Layer 11)
+            passCounts[12] = 3;
+
+            *(uint*)(pool + WorldSkipPolicy.ApricotBucketLayer0Offset) = 77;
+            *(uint*)(pool + WorldSkipPolicy.ApricotBucketLayer9Offset) = 19;
+
+            int filtered = WorldSkipPolicy.FilterWorldParticlePasses(pool, passCounts);
+            Program.Check(filtered == 5);
+            Program.Check(passCounts[0] == 2);
+            Program.Check(p0[0] == MakeItem(0x22222222u, 2));
+            Program.Check(p0[1] == MakeItem(0x44444444u, 4));
+            Program.Check(passCounts[12] == 1);
+            Program.Check(p12[0] == MakeItem(0xBBBBBBBBu, 6));
+            Program.Check(*(uint*)(pool + WorldSkipPolicy.ApricotBucketLayer0Offset) == 0);
+            Program.Check(*(uint*)(pool + WorldSkipPolicy.ApricotBucketLayer9Offset) == 0);
+        }
+        finally
+        {
+            NativeMemory.Free(passCounts);
+            NativeMemory.Free(pool);
+        }
+    }
+
+    private static void TestRenderRequestVfxToggle()
+    {
+        var req = new RenderRequest();
+        Program.Check(!req.Skip && !req.SkipWorldVfx);
+
+        var skipOn = req.Apply("skip on")!;
+        Program.Check(skipOn.Skip && skipOn.SkipWorldVfx);
+
+        var vfxOff = skipOn.Apply("vfx-skip off")!;
+        Program.Check(vfxOff.Skip && !vfxOff.SkipWorldVfx);
+
+        var vfxOn = vfxOff.Apply("vfx-skip on")!;
+        Program.Check(vfxOn.Skip && vfxOn.SkipWorldVfx);
+
+        var gpuSelected = vfxOff.Select(RenderMode.Gpu);
+        Program.Check(gpuSelected.Source == RenderMode.Gpu && gpuSelected.Skip && !gpuSelected.SkipWorldVfx);
+
+        var skipOff = vfxOn.Apply("skip off")!;
+        Program.Check(!skipOff.Skip && !skipOff.SkipWorldVfx);
+
+        var onlyVfx = skipOff.Apply("skip-vfx on")!;
+        Program.Check(!onlyVfx.Skip && onlyVfx.SkipWorldVfx);
+
+        var restored = onlyVfx.Apply("off")!;
+        Program.Check(restored.Source == RenderMode.Off && !restored.Skip && !restored.SkipWorldVfx);
     }
 
     private static void TestSignatureParsingAndUniqueness()

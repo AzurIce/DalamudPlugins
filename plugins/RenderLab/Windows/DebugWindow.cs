@@ -49,10 +49,19 @@ internal sealed class DebugWindow : Window, IDisposable
         var request = controller.Request;
         var skip = request.Skip;
         if (ImGui.Checkbox("跳过 FF14 原版 3D", ref skip))
-            controller.SetRequest(request = request with { Skip = skip });
-        if (width >= 19 * em) ImGui.SameLine(width - 5 * em);
+            controller.SetRequest(request = request.WithSkip(skip));
+        if (width >= 30 * em) ImGui.SameLine();
+        var skipVfx = request.SkipWorldVfx;
+        if (ImGui.Checkbox("跳过 FF14 原版粒子/VFX", ref skipVfx))
+            controller.SetRequest(request = request.WithSkipWorldVfx(skipVfx));
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("过滤画向主世界视图 (View 0x1E Layer 0/9) 的原版粒子/天气/雾团及目标线绘制，同时保留 UI-3D (View 0x19/0x55) 与 VFX 生命周期更新。勾选跳过原版 3D 时默认自动开启。");
+        if (width >= 36 * em) ImGui.SameLine(width - 5 * em);
+        else if (width >= 19 * em && width < 30 * em) ImGui.SameLine(width - 5 * em);
         if (ImGui.Button("恢复原版", new(5 * em, 0)))
             controller.SetRequest(request = new());
+        if (request.Skip && !request.SkipWorldVfx)
+            ImGui.TextColored(Warn, "提示：跳过原版 3D 时保留原版粒子/VFX 会因缺少原生深度缓冲导致粒子叠加在最顶层（仅建议用于调试对比）。");
 
         ImGui.TextUnformatted("呈现模式");
         if (request.Source == RenderMode.Gpu)
@@ -80,11 +89,13 @@ internal sealed class DebugWindow : Window, IDisposable
 
         var native = controller.LastRenderManagerPtr == 0 ? "未知" :
             controller.ActualSkip3D ? "跳过" : "启用";
+        var nativeVfx = controller.LastRenderManagerPtr == 0 ? "未知" :
+            controller.ActualSkipWorldVfx ? "跳过" : "启用";
         var actual = controller.Submitted;
         var status = actual == RenderMode.Off ? "未注入" : $"已提交 {Sources[(int)actual]}";
         var reason = Reason(request);
         ImGui.PushStyleColor(ImGuiCol.Text, reason == null ? Good : Warn);
-        ImGui.TextWrapped($"原版 3D {native}    /    {status}");
+        ImGui.TextWrapped($"原版 3D {native}  |  原版粒子 {nativeVfx}    /    {status}");
         ImGui.PopStyleColor();
         if (reason != null) ImGui.TextWrapped(reason);
         ImGui.Separator();
@@ -220,8 +231,8 @@ internal sealed class DebugWindow : Window, IDisposable
 
         // --- 3. Engine & Hook Telemetry ---
         ImGui.TextWrapped("FF14 渲染管线与 Hook 诊断");
-        ImGui.TextWrapped($"RenderManager: 0x{controller.LastRenderManagerPtr:X} | Skip3D = {controller.ActualSkip3D} | NativeIs3DRenderingDisabled = {controller.ActualIs3DRenderingDisabled}");
-        ImGui.TextWrapped($"WorldSkip: {controller.SkipBackendStatus} | 跳过批次={controller.SkippedViewBatches} | 拦截主视图={controller.InterceptedMainViews} | 延迟队列={controller.DrainedDeferredTasks} | 扭曲拷贝={controller.SkippedDistortionCopies} | 目标线={controller.SkippedTargetLineRenders} | 帧初清屏={controller.SkippedFrameTargetClears}");
+        ImGui.TextWrapped($"RenderManager: 0x{controller.LastRenderManagerPtr:X} | Skip3D = {controller.ActualSkip3D} | SkipWorldVfx = {controller.ActualSkipWorldVfx} | NativeIs3DRenderingDisabled = {controller.ActualIs3DRenderingDisabled}");
+        ImGui.TextWrapped($"WorldSkip: {controller.SkipBackendStatus} | 跳过批次={controller.SkippedViewBatches} | 拦截主视图={controller.InterceptedMainViews} | 延迟队列={controller.DrainedDeferredTasks} | 过滤世界粒子={controller.SkippedWorldParticles} | 扭曲拷贝={controller.SkippedDistortionCopies} | 目标线={controller.SkippedTargetLineRenders} | 帧初清屏={controller.SkippedFrameTargetClears}");
         ImGui.TextWrapped($"渲染回调: {(controller.HookEnabled ? "Enabled" : "Disabled")} | 批次: {controller.TotalProcessCalls} | D3D11 清屏: {controller.ClearDispatches} | 观察批次内: {controller.BatchClears}");
         ImGui.TextWrapped($"BackBuffer Clear 命中: {controller.BackBufferClearHits} ({controller.HitsPerSec:F1}/s) | 提交尝试: {controller.SubmissionAttempts} | 复制提交: {controller.InjectedFrames} ({controller.InjectedPerSec:F1}/s)");
         ImGui.TextWrapped($"BackBuffer: {controller.BackBufferWidth}x{controller.BackBufferHeight} | {D3D11Interop.FormatName(controller.BackBufferFormat)} | MSAA={controller.BackBufferSampleCount}");

@@ -30,8 +30,8 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     internal const string SigApricotZoneLines =
         "4C 8B DC 55 49 8D AB ?? ?? ?? ?? 48 81 EC 60 03 00 00 41 0F 29 73 C8 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 ?? ?? ?? ?? 83 3D ?? ?? ?? ?? 00";
 
-    internal const string SigApricotRenderSubmit =
-        "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 65 48 8B 04 25 58 00 00 00 8B 0D ?? ?? ?? ?? 48 8B 3C C8 B8 C4 03 02 00";
+    internal const string SigApricotSortPasses =
+        "44 89 44 24 18 48 89 54 24 10 48 89 4C 24 08 53 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 48 48 8B FA 48 8B F1 E8 ?? ?? ?? ??";
 
     internal const string SigApricotCopyDistortion =
         "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 54 41 56 41 57 48 83 EC 30 8B 0D ?? ?? ?? ?? 49 8B E8 65 48 8B 04 25 58 00 00 00 8B DA 4C 8B 0D ?? ?? ?? ??";
@@ -70,9 +70,6 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     internal const string SubSigLightMgrPtr =
         "48 8B 3D ?? ?? ?? ?? 44 38 AF CD 09 00 00";
 
-    internal const string SubSigApricotPoolPtr =
-        "48 8B 05 ?? ?? ?? ?? 89 A8 00 A0 07 00";
-
     internal const string SubSigFrameworkPtr =
         "48 8B 0D ?? ?? ?? ?? 48 8D 93 38 91 02 00 48 81 C1 00 17 00 00";
 
@@ -92,7 +89,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     private delegate void ZoneLinesDelegate(float dt);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate void ApricotRenderSubmitDelegate();
+    private delegate void ApricotSortPassesDelegate(byte* apricotRenderer, uint* passCounts, uint workerCount);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate void ApricotCopyDistortionDelegate(byte* ctx, int mode, byte* srcDesc);
@@ -106,7 +103,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     private Hook<RenderViewDelegate>? renderViewHook;
     private Hook<TargetLineRenderDelegate>? targetLineRenderHook;
     private Hook<ZoneLinesDelegate>? zoneLinesHook;
-    private Hook<ApricotRenderSubmitDelegate>? apricotRenderSubmitHook;
+    private Hook<ApricotSortPassesDelegate>? apricotSortPassesHook;
     private Hook<ApricotCopyDistortionDelegate>? apricotCopyDistortionHook;
     private Hook<ClearFrameTargetsDelegate>? clearFrameTargetsHook;
 
@@ -123,12 +120,13 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     private byte** cullingManagerPtr;
     private byte** skeletonListHeadPtr;
     private byte** lightManagerPtr;
-    private byte** apricotPoolPtr;
     private byte** frameworkPtr;
     private byte** renderTargetManagerPtr;
 
     private volatile bool skipActive;
+    private volatile bool skipWorldVfxActive;
     private volatile bool frameSkipActive;
+    private volatile bool frameSkipWorldVfxActive;
     private int disposing;
     private int inDetour;
     private int faulted;
@@ -138,12 +136,14 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     private long interceptedMainViews;
     private long drainedDeferredTasks;
     private long skippedTargetLineRenders;
+    private long skippedWorldParticles;
     private long skippedDistortionCopies;
     private long skippedFrameTargetClears;
 
     public bool Available { get; }
     public bool Faulted => Volatile.Read(ref faulted) != 0;
     public bool Active => Available && !Faulted && skipActive;
+    public bool WorldVfxSkipActive => Available && !Faulted && skipWorldVfxActive;
     public string ModeTag => Available && !Faulted ? "surgical-hooks" : "fallback-flag";
     public string StatusSummary { get; }
 
@@ -151,6 +151,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     public long InterceptedMainViews => Volatile.Read(ref interceptedMainViews);
     public long DrainedDeferredTasks => Volatile.Read(ref drainedDeferredTasks);
     public long SkippedTargetLineRenders => Volatile.Read(ref skippedTargetLineRenders);
+    public long SkippedWorldParticles => Volatile.Read(ref skippedWorldParticles);
     public long SkippedDistortionCopies => Volatile.Read(ref skippedDistortionCopies);
     public long SkippedFrameTargetClears => Volatile.Read(ref skippedFrameTargetClears);
 
@@ -180,7 +181,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         nint fnRenderView = ResolveText("RenderView", SigRenderView);
         nint fnTargetLineRender = ResolveText("TargetLineRender", SigTargetLineRender);
         nint fnZoneLines = ResolveText("ApricotZoneLines", SigApricotZoneLines);
-        nint fnApricotSubmit = ResolveText("ApricotRenderSubmit", SigApricotRenderSubmit);
+        nint fnApricotSortPasses = ResolveText("ApricotSortPasses", SigApricotSortPasses);
         nint fnApricotDistort = ResolveText("ApricotCopyDistortion", SigApricotCopyDistortion);
         nint fnClearFrameTargets = ResolveText("ClearFrameTargets", SigClearFrameTargets);
         nint fnGetRenderCtx = ResolveText("GetThreadRenderContext", SigGetThreadRenderContext);
@@ -210,7 +211,6 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         nint ppCulling = ResolveGlobal("CullingManager*", fnRenderViewBatch, 0x80, SubSigCullingMgrPtr, 3, 7);
         nint ppSkeleton = ResolveGlobal("SkeletonListHead*", fnRenderView, 0x200, SubSigSkeletonListHeadPtr, 3, 7);
         nint ppLight = ResolveGlobal("LightManager*", fnRenderView, 0x600, SubSigLightMgrPtr, 3, 7);
-        nint ppApricotPool = ResolveGlobal("ApricotPool*", fnApricotSubmit, 0x400, SubSigApricotPoolPtr, 3, 7);
         nint ppFramework = ResolveGlobal("Framework*", fnRenderView, 0x200, SubSigFrameworkPtr, 3, 7);
         nint ppRenderTargetMgr = ResolveGlobal("RenderTargetManager*", fnApricotDistort, 0x80, SubSigRenderTargetMgrPtr, 3, 7);
 
@@ -232,7 +232,6 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         cullingManagerPtr = (byte**)ppCulling;
         skeletonListHeadPtr = (byte**)ppSkeleton;
         lightManagerPtr = (byte**)ppLight;
-        apricotPoolPtr = (byte**)ppApricotPool;
         frameworkPtr = (byte**)ppFramework;
         renderTargetManagerPtr = (byte**)ppRenderTargetMgr;
 
@@ -242,7 +241,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
             renderViewHook = interop.HookFromAddress<RenderViewDelegate>(fnRenderView, RenderViewDetour);
             targetLineRenderHook = interop.HookFromAddress<TargetLineRenderDelegate>(fnTargetLineRender, TargetLineRenderDetour);
             zoneLinesHook = interop.HookFromAddress<ZoneLinesDelegate>(fnZoneLines, ZoneLinesDetour);
-            apricotRenderSubmitHook = interop.HookFromAddress<ApricotRenderSubmitDelegate>(fnApricotSubmit, ApricotRenderSubmitDetour);
+            apricotSortPassesHook = interop.HookFromAddress<ApricotSortPassesDelegate>(fnApricotSortPasses, ApricotSortPassesDetour);
             apricotCopyDistortionHook = interop.HookFromAddress<ApricotCopyDistortionDelegate>(fnApricotDistort, ApricotCopyDistortionDetour);
             clearFrameTargetsHook = interop.HookFromAddress<ClearFrameTargetsDelegate>(fnClearFrameTargets, ClearFrameTargetsDetour);
 
@@ -250,17 +249,17 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
             renderViewHook.Enable();
             targetLineRenderHook.Enable();
             zoneLinesHook.Enable();
-            apricotRenderSubmitHook.Enable();
+            apricotSortPassesHook.Enable();
             apricotCopyDistortionHook.Enable();
             clearFrameTargetsHook.Enable();
 
             Available = true;
-            StatusSummary = "surgical-hooks (14/14 AOB + 6/6 RIP OK)";
+            StatusSummary = "surgical-hooks (14/14 AOB + 5/5 RIP OK)";
             log.Information(
-                $"[RenderLab] WorldSkipPipeline ready (14/14 AOB + 6/6 RIP OK): " +
+                $"[RenderLab] WorldSkipPipeline ready (14/14 AOB + 5/5 RIP OK): " +
                 $"RenderViewBatch=0x{fnRenderViewBatch:X} RenderView=0x{fnRenderView:X} " +
                 $"TargetLineRender=0x{fnTargetLineRender:X} ZoneLines=0x{fnZoneLines:X} " +
-                $"ApricotSubmit=0x{fnApricotSubmit:X} ApricotDistort=0x{fnApricotDistort:X} " +
+                $"ApricotSortPasses=0x{fnApricotSortPasses:X} ApricotDistort=0x{fnApricotDistort:X} " +
                 $"ClearFrameTargets=0x{fnClearFrameTargets:X} GetRenderCtx=0x{fnGetRenderCtx:X}");
         }
         catch (Exception ex)
@@ -271,27 +270,36 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         }
     }
 
-    public void SetSkipActive(bool active)
+    public void SetSkipActive(bool skip3D, bool skipWorldVfx)
     {
-        skipActive = Available && !Faulted && active;
+        var ok = Available && !Faulted;
+        skipActive = ok && skip3D;
+        skipWorldVfxActive = ok && skipWorldVfx;
     }
 
     private bool ShouldSkipRequested() =>
         skipActive && Volatile.Read(ref disposing) == 0 && Volatile.Read(ref faulted) == 0;
 
+    private bool ShouldSkipWorldVfxRequested() =>
+        skipWorldVfxActive && Volatile.Read(ref disposing) == 0 && Volatile.Read(ref faulted) == 0;
+
     /// <summary>
-    /// Per-frame latched skip decision set once at the start of RenderManager::Render inside
-    /// ClearFrameTargetsDetour so every hook in a frame (ClearFrameTargets, RenderViewBatch,
-    /// RenderView, Apricot_ZoneLines, Apricot_RenderSubmit, Apricot_CopyDistortion, TargetLineRender)
-    /// sees a consistent skip state without mid-frame split-brain races.
+    /// Per-frame latched skip decisions set once at the start of RenderManager::Render inside
+    /// ClearFrameTargetsDetour so every hook in a frame sees a consistent skip state without
+    /// mid-frame split-brain races.
     /// </summary>
     private bool IsFrameSkipping() =>
         frameSkipActive && Volatile.Read(ref disposing) == 0 && Volatile.Read(ref faulted) == 0;
 
+    private bool IsFrameSkippingWorldVfx() =>
+        frameSkipWorldVfxActive && Volatile.Read(ref disposing) == 0 && Volatile.Read(ref faulted) == 0;
+
     private void OnDetourFault(string site, Exception ex)
     {
         skipActive = false;
+        skipWorldVfxActive = false;
         frameSkipActive = false;
+        frameSkipWorldVfxActive = false;
         if (Interlocked.Exchange(ref faulted, 1) == 0)
             log.Error(ex, $"[RenderLab] WorldSkipPipeline fault in {site}; surgical skip disabled for safety");
     }
@@ -473,7 +481,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         Interlocked.Increment(ref inDetour);
         try
         {
-            if (WorldSkipPolicy.ShouldSkipTargetLineRender(IsFrameSkipping()))
+            if (WorldSkipPolicy.ShouldSkipTargetLineRender(IsFrameSkippingWorldVfx()))
             {
                 Interlocked.Increment(ref skippedTargetLineRenders);
                 return;
@@ -496,7 +504,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         Interlocked.Increment(ref inDetour);
         try
         {
-            if (WorldSkipPolicy.ShouldSkipZoneLines(IsFrameSkipping()))
+            if (WorldSkipPolicy.ShouldSkipZoneLines(IsFrameSkippingWorldVfx()))
                 return;
         }
         catch (Exception ex)
@@ -511,34 +519,38 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         zoneLinesHook!.Original(dt);
     }
 
-    private void ApricotRenderSubmitDetour()
+    /// <summary>
+    /// Runs single-threaded on FF14's render thread inside Apricot_RenderSubmit right after Worker 1
+    /// populates all 13 pass buckets (0..11 + pass 12) and right before Worker 2 draws them.
+    /// Compacts out every world-view particle (Layer 0, Layer 9, Layer 11) while keeping UI-3D
+    /// particles (Layers 1..8 = View 0x19, Layer 10 = View 0x55) and full VFX lifecycle intact.
+    /// </summary>
+    private void ApricotSortPassesDetour(byte* apricotRenderer, uint* passCounts, uint workerCount)
     {
         Interlocked.Increment(ref inDetour);
         try
         {
-            if (IsFrameSkipping() && apricotPoolPtr != null)
+            if (IsFrameSkippingWorldVfx() && apricotRenderer != null && passCounts != null)
             {
-                byte* pool = *apricotPoolPtr;
+                byte* pool = *(byte**)(apricotRenderer + WorldSkipPolicy.ApricotRendererPoolOffset);
                 if (pool != null)
                 {
-                    // Drop world Main-view particle buckets (Layer 0 = View 0x1E/0x0C, Layer 9 = View 0x1E/0x0E)
-                    // while preserving UI-3D layers (Layers 1..8 = View 0x19, Layer 10 = View 0x55).
-                    // Original still runs to submit UI-3D layers, run vtable[+0x128], and clear all 12 buckets.
-                    *(uint*)(pool + WorldSkipPolicy.ApricotBucketLayer0Offset) = 0;
-                    *(uint*)(pool + WorldSkipPolicy.ApricotBucketLayer9Offset) = 0;
+                    int filtered = WorldSkipPolicy.FilterWorldParticlePasses(pool, passCounts);
+                    if (filtered > 0)
+                        Interlocked.Add(ref skippedWorldParticles, filtered);
                 }
             }
         }
         catch (Exception ex)
         {
-            OnDetourFault(nameof(ApricotRenderSubmitDetour), ex);
+            OnDetourFault(nameof(ApricotSortPassesDetour), ex);
         }
         finally
         {
             Interlocked.Decrement(ref inDetour);
         }
 
-        apricotRenderSubmitHook!.Original();
+        apricotSortPassesHook!.Original(apricotRenderer, passCounts, workerCount);
     }
 
     private void ApricotCopyDistortionDetour(byte* ctx, int mode, byte* srcDesc)
@@ -546,15 +558,15 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         Interlocked.Increment(ref inDetour);
         try
         {
-            if (WorldSkipPolicy.ShouldSkipDistortionCopy(IsFrameSkipping(), mode))
+            if (WorldSkipPolicy.ShouldSkipDistortionCopy(IsFrameSkipping() || IsFrameSkippingWorldVfx(), mode))
             {
                 Interlocked.Increment(ref skippedDistortionCopies);
                 return;
             }
 
-            // Defensive guard even outside active skip (e.g., unload/transition): never allow
-            // Apricot_CopyDistortion to submit a Command Type 0x0C (CopyTexture) with null src/dst,
-            // which dereferences [NULL + 0x5C] in ImmediateContext::ProcessCommands.
+            // Defensive guard even outside active skip (e.g., unload/transition/skip3D-with-vfx-on):
+            // never allow Apricot_CopyDistortion to submit a Command Type 0x0C (CopyTexture) with
+            // null src/dst, which dereferences [NULL + 0x5C] in ImmediateContext::ProcessCommands.
             if (mode is 0 or 1 && Volatile.Read(ref disposing) == 0 && renderTargetManagerPtr != null)
             {
                 byte* rtm = *renderTargetManagerPtr;
@@ -598,7 +610,9 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
             var device = Device.Instance();
             var hasBackBuffer = device != null && device->SwapChain != null && device->SwapChain->BackBuffer != null;
             var latchSkip = ShouldSkipRequested() && renderTargetManager != null && hasBackBuffer;
+            var latchWorldVfx = ShouldSkipWorldVfxRequested() && renderTargetManager != null;
             frameSkipActive = latchSkip;
+            frameSkipWorldVfxActive = latchWorldVfx;
 
             if (WorldSkipPolicy.ShouldSkipFrameTargetClears(latchSkip))
             {
@@ -692,7 +706,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         renderViewHook?.Disable();
         targetLineRenderHook?.Disable();
         zoneLinesHook?.Disable();
-        apricotRenderSubmitHook?.Disable();
+        apricotSortPassesHook?.Disable();
         apricotCopyDistortionHook?.Disable();
         clearFrameTargetsHook?.Disable();
 
@@ -704,7 +718,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         renderViewHook?.Dispose();
         targetLineRenderHook?.Dispose();
         zoneLinesHook?.Dispose();
-        apricotRenderSubmitHook?.Dispose();
+        apricotSortPassesHook?.Dispose();
         apricotCopyDistortionHook?.Dispose();
         clearFrameTargetsHook?.Dispose();
 
@@ -712,7 +726,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         renderViewHook = null;
         targetLineRenderHook = null;
         zoneLinesHook = null;
-        apricotRenderSubmitHook = null;
+        apricotSortPassesHook = null;
         apricotCopyDistortionHook = null;
         clearFrameTargetsHook = null;
     }
@@ -721,7 +735,9 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     {
         Interlocked.Exchange(ref disposing, 1);
         skipActive = false;
+        skipWorldVfxActive = false;
         frameSkipActive = false;
+        frameSkipWorldVfxActive = false;
         CleanupHooks();
     }
 }

@@ -69,7 +69,7 @@ public sealed class Plugin : IDalamudPlugin
         pluginInterface.UiBuilder.OpenMainUi += ToggleWindow;
         pluginInterface.UiBuilder.OpenConfigUi += ToggleWindow;
 
-        const string help = "打开 RenderLab 面板，或使用 /renderlab start [1–240] | stop | off | empty | skip on/off | pattern | wgpu | gpu | gpu-test | probe | " + SceneCommand.Usage;
+        const string help = "打开 RenderLab 面板，或使用 /renderlab start [1–240] | stop | off | empty | skip on/off | vfx-skip on/off | pattern | wgpu | gpu | gpu-test | probe | " + SceneCommand.Usage;
         commandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
             HelpMessage = help,
@@ -219,13 +219,15 @@ public sealed class Plugin : IDalamudPlugin
             return "已关闭同步，正在停止本机进程。";
         }
         if (controller.Request.Apply(command) is not { } mode)
-            return "用法 /renderlab [start [1–240] | stop | off | empty | skip on/off | pattern | wgpu | gpu | gpu-test | probe | " + SceneCommand.Usage + "]";
+            return "用法 /renderlab [start [1–240] | stop | off | empty | skip on/off | vfx-skip on/off | pattern | wgpu | gpu | gpu-test | probe | " + SceneCommand.Usage + "]";
         if (command is "gpu" or "gpu-test" && !runtime.Stopping) controller.PauseGpu(false);
         controller.SetRequest(mode);
         return command switch
         {
             "off" => "已请求恢复原版，停止收帧。",
-            "skip on" or "skip off" => mode.Skip ? "已请求跳过原版 3D。" : "已请求绘制原版 3D。",
+            "skip on" or "skip off" => mode.Skip ? "已请求跳过原版 3D 与原版世界粒子/VFX。" : "已请求恢复原版 3D 与原版世界粒子/VFX。",
+            "vfx-skip on" or "skip-vfx on" => "已请求跳过原版世界粒子/VFX（保留 UI-3D 与更新队列）。",
+            "vfx-skip off" or "skip-vfx off" => "已请求保留原版世界粒子/VFX。",
             "gpu-test" => "已选择 UE 仅收帧，不注入。",
             "empty" => "来源为空，不注入。",
             _ => "已选择注入来源，实际提交情况见面板。",

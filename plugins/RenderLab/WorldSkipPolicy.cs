@@ -31,7 +31,19 @@ internal static unsafe class WorldSkipPolicy
     public const int RenderMgrSyncObjOffset = 0x29138;
     public const int FrameworkJobSystemOffset = 0x1700;
 
-    // ApricotPool 12-layer bucket count offsets (stride 4 bytes at +0x7A000..+0x7A02C)
+    // ApricotRenderer & ApricotPool layout (verified on ffxiv_dx11.exe 2026.11.25.0000.0000):
+    //   0x02000..0x46000: 2048 emitter descriptors (stride 0x88; layerId at +0x80 => pool + 0x2080 + idx*0x88)
+    //   0x46000..0x7A000: 13 contiguous pass buckets (stride 0x4000, max 2048 * 8-byte {float sortKey, uint emitterIdx})
+    //                     passes 0..11 drawn by 0x1403B9400, pass 12 (+0x76000) drawn by 0x1403B8C30
+    //   0x7A000..0x7A030: 12 auxiliary per-layer counts (Layer 0 = +0x7A000, Layer 9 = +0x7A024)
+    public const int ApricotRendererPoolOffset = 0x1498;
+    public const int ApricotMaxEmitterSlots = 2048;
+    public const int ApricotEmitterStride = 0x88;
+    public const int ApricotEmitterLayerIdBaseOffset = 0x2080;
+    public const int ApricotPassCount = 13;
+    public const int ApricotPassItemsBaseOffset = 0x46000;
+    public const int ApricotPassItemsStride = 0x4000;
+    public const int ApricotMaxPassEntries = ApricotPassItemsStride / sizeof(ulong);
     public const int ApricotBucketLayer0Offset = 0x7A000; // View 0x1E, SubView 0x0C (Main world 3D VFX)
     public const int ApricotBucketLayer9Offset = 0x7A024; // View 0x1E, SubView 0x0E (Main post-tone VFX)
 
@@ -74,6 +86,72 @@ internal static unsafe class WorldSkipPolicy
 
     public static bool IsPreservedView(int viewId) =>
         viewId is ViewOffscreen8Slot or ViewOffscreenUi or ViewMain;
+
+    /// <summary>
+    /// Apricot 12-layer view table at 0x142160778:
+    ///   Layer 0     -> View 0x1E (SubView 0x0C): Main 3D world VFX (DROP)
+    ///   Layers 1..8 -> View 0x19 (SubView 0..7): UI-3D 8-slot Offscreen (KEEP)
+    ///   Layer 9     -> View 0x1E (SubView 0x0E): Main Post-Tone / BackBuffer VFX (DROP)
+    ///   Layer 10    -> View 0x55 (SubView 0x0C): Offscreen UI VFX (KEEP)
+    ///   Layer 11    -> View 0x00 (SubView 0x800000): Shadow/World (DROP)
+    /// </summary>
+    public static bool IsPreservedApricotLayer(int layerId) =>
+        layerId is (>= 1 and <= 8) or 10;
+
+    /// <summary>
+    /// Compacts all 13 Apricot pass buckets (0..11 + pass 12) in-place right between Worker 1
+    /// (collection) and Worker 2 (draw) inside Apricot_SortAndPreparePasses (0x1403B98D0),
+    /// removing every world-view particle entry while preserving all UI-3D entries (Layers 1..8, 10).
+    /// Returns the total number of world particle entries filtered out.
+    /// </summary>
+    public static int FilterWorldParticlePasses(byte* pool, uint* passCounts)
+    {
+        if (pool == null || passCounts == null)
+            return 0;
+
+        int filtered = 0;
+        for (int pass = 0; pass < ApricotPassCount; pass++)
+        {
+            uint count = passCounts[pass];
+            if (count == 0)
+                continue;
+            if (count > ApricotMaxPassEntries)
+                count = ApricotMaxPassEntries;
+
+            ulong* items = (ulong*)(pool + ApricotPassItemsBaseOffset + pass * ApricotPassItemsStride);
+            uint writeIdx = 0;
+            for (uint i = 0; i < count; i++)
+            {
+                ulong entry = items[i];
+                uint emitterIdx = (uint)(entry >> 32);
+                bool keep = false;
+                if (emitterIdx < ApricotMaxEmitterSlots)
+                {
+                    int layerId = *(int*)(pool + ApricotEmitterLayerIdBaseOffset + emitterIdx * ApricotEmitterStride);
+                    keep = IsPreservedApricotLayer(layerId);
+                }
+
+                if (keep)
+                {
+                    if (writeIdx != i)
+                        items[writeIdx] = entry;
+                    writeIdx++;
+                }
+                else
+                {
+                    filtered++;
+                }
+            }
+
+            passCounts[pass] = writeIdx;
+        }
+
+        // Also clear auxiliary Layer 0 / Layer 9 counters populated by Worker 1 so Worker 2 skips
+        // Layer 0 distortion checks cleanly.
+        *(uint*)(pool + ApricotBucketLayer0Offset) = 0;
+        *(uint*)(pool + ApricotBucketLayer9Offset) = 0;
+        return filtered;
+    }
 
     /// <summary>
     /// Classifies a CullingManager view batch when surgical 3D skip is active.

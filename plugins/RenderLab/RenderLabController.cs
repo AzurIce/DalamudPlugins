@@ -96,6 +96,7 @@ internal sealed unsafe class RenderLabController : IDisposable
     public nint LastRenderManagerPtr { get; private set; }
     public bool ActualIs3DRenderingDisabled { get; private set; }
     public bool ActualSkip3D { get; private set; }
+    public bool ActualSkipWorldVfx { get; private set; }
     public bool SurgicalSkipAvailable => worldSkip.Available && !worldSkip.Faulted;
     public string SkipBackendStatus => worldSkip.StatusSummary;
     public string SkipModeTag => worldSkip.ModeTag;
@@ -103,6 +104,7 @@ internal sealed unsafe class RenderLabController : IDisposable
     public long InterceptedMainViews => worldSkip.InterceptedMainViews;
     public long DrainedDeferredTasks => worldSkip.DrainedDeferredTasks;
     public long SkippedTargetLineRenders => worldSkip.SkippedTargetLineRenders;
+    public long SkippedWorldParticles => worldSkip.SkippedWorldParticles;
     public long SkippedDistortionCopies => worldSkip.SkippedDistortionCopies;
     public long SkippedFrameTargetClears => worldSkip.SkippedFrameTargetClears;
     public uint BackBufferWidth { get; private set; }
@@ -230,9 +232,9 @@ internal sealed unsafe class RenderLabController : IDisposable
             log.Information($"[RenderLab] Commands batches={TotalProcessCalls} observed={commands.Observed} " +
                 $"rtv={ClearDispatches} inBatch={BatchClears} immediate={commands.OnContext} " +
                 $"matches={BackBufferClearHits} attempts={SubmissionAttempts} " +
-                $"uploads={InjectedFrames} skip={ActualSkip3D} nativeFlag={ActualIs3DRenderingDisabled} " +
+                $"uploads={InjectedFrames} skip={ActualSkip3D} skipVfx={ActualSkipWorldVfx} nativeFlag={ActualIs3DRenderingDisabled} " +
                 $"skipMode={SkipModeTag} skipBatches={SkippedViewBatches} mainViews={InterceptedMainViews} " +
-                $"drained={DrainedDeferredTasks} distortSkip={SkippedDistortionCopies} source={intent.Source} " +
+                $"drained={DrainedDeferredTasks} worldVfxSkip={SkippedWorldParticles} distortSkip={SkippedDistortionCopies} source={intent.Source} " +
                 $"receiveOnly={intent.ReceiveOnly} output={output} capture={Capture.Active} diagnosticsFailed={commands.DiagnosticErrors} failed={LastInjectError != null}");
         }
         var windowSec = Stopwatch.GetElapsedTime(statsWindowStart, now).TotalSeconds;
@@ -405,22 +407,25 @@ internal sealed unsafe class RenderLabController : IDisposable
     {
         var renderMgr = RenderManager.Instance();
         LastRenderManagerPtr = (nint)renderMgr;
-        var wantSkip = Request.Skip && !Capture.Active;
+        var wantSkip3D = Request.Skip && !Capture.Active;
+        var wantSkipVfx = Request.SkipWorldVfx && !Capture.Active;
         if (worldSkip.Available && !worldSkip.Faulted)
         {
-            worldSkip.SetSkipActive(wantSkip);
+            worldSkip.SetSkipActive(wantSkip3D, wantSkipVfx);
             if (renderMgr != null && renderMgr->Is3DRenderingDisabled)
                 renderMgr->Is3DRenderingDisabled = false;
             ActualIs3DRenderingDisabled = renderMgr != null && renderMgr->Is3DRenderingDisabled;
-            ActualSkip3D = wantSkip && renderMgr != null;
+            ActualSkip3D = wantSkip3D && renderMgr != null;
+            ActualSkipWorldVfx = wantSkipVfx && renderMgr != null;
         }
         else
         {
-            worldSkip.SetSkipActive(false);
+            worldSkip.SetSkipActive(false, false);
             if (renderMgr != null)
-                renderMgr->Is3DRenderingDisabled = wantSkip;
+                renderMgr->Is3DRenderingDisabled = wantSkip3D;
             ActualIs3DRenderingDisabled = renderMgr != null && renderMgr->Is3DRenderingDisabled;
             ActualSkip3D = ActualIs3DRenderingDisabled;
+            ActualSkipWorldVfx = ActualIs3DRenderingDisabled;
         }
     }
 
@@ -686,7 +691,7 @@ internal sealed unsafe class RenderLabController : IDisposable
         uiBuilder.Draw -= ReadEnvironment;
 
         // Always restore vanilla 3D rendering immediately before tearing down hooks!
-        worldSkip.SetSkipActive(false);
+        worldSkip.SetSkipActive(false, false);
         var renderMgr = RenderManager.Instance();
         if (renderMgr != null)
             renderMgr->Is3DRenderingDisabled = false;
