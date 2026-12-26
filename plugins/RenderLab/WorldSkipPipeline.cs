@@ -159,7 +159,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     {
         this.log = log;
 
-        if (!TryLocateTextSection(out var modBase, out var modSize, out var textAddr, out var textSize))
+        if (!TryLocateTextSection(out var modBase, out var modSize, out var textAddr, out var textSize, out var cleanText))
         {
             StatusSummary = "fallback-flag (ffxiv_dx11.exe .text unavailable)";
             log.Warning($"[RenderLab] WorldSkipPipeline disabled: {StatusSummary}");
@@ -170,7 +170,9 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
 
         nint ResolveText(string name, string sig)
         {
-            var textSpan = new ReadOnlySpan<byte>((void*)textAddr, textSize);
+            var textSpan = cleanText != null
+                ? new ReadOnlySpan<byte>(cleanText, 0, textSize)
+                : new ReadOnlySpan<byte>((void*)textAddr, textSize);
             if (WorldSkipPolicy.TryFindUniquePattern(textSpan, sig, out int off, out int count))
                 return textAddr + off;
             failures.Add($"{name}(matches={count})");
@@ -199,9 +201,11 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
                 failures.Add($"{name}(no-fn)");
                 return 0;
             }
-            long remaining = (long)textAddr + textSize - (long)fnAddr;
-            int len = (int)Math.Min(scanLen, Math.Max(0, remaining));
-            var fnSpan = new ReadOnlySpan<byte>((void*)fnAddr, len);
+            long fnOffsetInText = (long)fnAddr - (long)textAddr;
+            int len = (int)Math.Min(scanLen, Math.Max(0, textSize - fnOffsetInText));
+            var fnSpan = cleanText != null
+                ? new ReadOnlySpan<byte>(cleanText, (int)fnOffsetInText, len)
+                : new ReadOnlySpan<byte>((void*)fnAddr, len);
             if (WorldSkipPolicy.TryResolveRipRelative(fnSpan, fnAddr, subSig, dispOff, instrLen, modBase, modSize, out var target))
                 return target;
             failures.Add($"{name}(rip-unresolved)");
@@ -639,12 +643,18 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         clearFrameTargetsHook!.Original(renderTargetManager);
     }
 
-    private static bool TryLocateTextSection(out nint moduleBase, out int moduleSize, out nint textAddress, out int textSize)
+    private static bool TryLocateTextSection(
+        out nint moduleBase,
+        out int moduleSize,
+        out nint textAddress,
+        out int textSize,
+        out byte[]? cleanText)
     {
         moduleBase = 0;
         moduleSize = 0;
         textAddress = 0;
         textSize = 0;
+        cleanText = null;
 
         try
         {
@@ -663,14 +673,17 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
                 return false;
 
             int peOffset = *(int*)(basePtr + 0x3C);
-            if (peOffset < 0 || peOffset + 0x18 >= moduleSize)
+            if (peOffset < 0 || peOffset + 0x78 >= moduleSize)
                 return false;
 
             if (*(uint*)(basePtr + peOffset) != 0x00004550u) // "PE\0\0"
                 return false;
 
             ushort numSections = *(ushort*)(basePtr + peOffset + 6);
+            uint memTimeDateStamp = *(uint*)(basePtr + peOffset + 8);
             ushort optHeaderSize = *(ushort*)(basePtr + peOffset + 20);
+            uint memEntryPoint = *(uint*)(basePtr + peOffset + 24 + 16);
+            uint memSizeOfImage = *(uint*)(basePtr + peOffset + 24 + 56);
             int sectionTableOffset = peOffset + 24 + optHeaderSize;
             if (sectionTableOffset + numSections * 40 > moduleSize)
                 return false;
@@ -683,10 +696,23 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
                 {
                     uint virtualSize = *(uint*)(sec + 8);
                     uint virtualAddress = *(uint*)(sec + 12);
+                    uint rawSize = *(uint*)(sec + 16);
+                    uint rawPtr = *(uint*)(sec + 20);
                     if (virtualAddress > 0 && virtualSize > 0 && (long)virtualAddress + virtualSize <= moduleSize)
                     {
                         textAddress = moduleBase + (nint)virtualAddress;
                         textSize = (int)virtualSize;
+                        cleanText = TryReadCleanDiskText(
+                            module.FileName,
+                            peOffset,
+                            memTimeDateStamp,
+                            memEntryPoint,
+                            memSizeOfImage,
+                            rawPtr,
+                            rawSize,
+                            virtualSize);
+                        if (cleanText != null)
+                            textSize = cleanText.Length;
                         return true;
                     }
                 }
@@ -698,6 +724,59 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Reads the unpatched .text section from the on-disk ffxiv_dx11.exe image (after verifying PE
+    /// TimeDateStamp, EntryPoint, and SizeOfImage match the mapped module) so Dalamud hot-reloads
+    /// still uniquely match function prologues even when Reloaded.Hooks leaves JMP trampolines in RAM.
+    /// </summary>
+    private static byte[]? TryReadCleanDiskText(
+        string? fileName,
+        int expectedPeOffset,
+        uint expectedTimeDateStamp,
+        uint expectedEntryPoint,
+        uint expectedSizeOfImage,
+        uint rawPtr,
+        uint rawSize,
+        uint virtualSize)
+    {
+        if (string.IsNullOrEmpty(fileName) || rawSize == 0)
+            return null;
+
+        try
+        {
+            using var fs = new FileStream(fileName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            int headerLen = expectedPeOffset + 24 + 64;
+            if (fs.Length < headerLen)
+                return null;
+
+            byte[] hdr = new byte[headerLen];
+            fs.ReadExactly(hdr);
+            if (hdr[0] != (byte)'M' || hdr[1] != (byte)'Z')
+                return null;
+            if (BitConverter.ToInt32(hdr, 0x3C) != expectedPeOffset)
+                return null;
+            if (BitConverter.ToUInt32(hdr, expectedPeOffset) != 0x00004550u)
+                return null;
+            if (BitConverter.ToUInt32(hdr, expectedPeOffset + 8) != expectedTimeDateStamp ||
+                BitConverter.ToUInt32(hdr, expectedPeOffset + 24 + 16) != expectedEntryPoint ||
+                BitConverter.ToUInt32(hdr, expectedPeOffset + 24 + 56) != expectedSizeOfImage)
+                return null;
+
+            int readLen = (int)Math.Min(virtualSize, rawSize);
+            if (readLen <= 0 || (long)rawPtr + readLen > fs.Length)
+                return null;
+
+            fs.Position = rawPtr;
+            byte[] buf = new byte[readLen];
+            fs.ReadExactly(buf);
+            return buf;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void CleanupHooks()
