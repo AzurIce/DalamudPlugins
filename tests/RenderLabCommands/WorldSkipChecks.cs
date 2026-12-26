@@ -48,9 +48,19 @@ internal static unsafe class WorldSkipChecks
         Program.Check(WorldSkipPolicy.ShouldSkipFrameTargetClears(true));
 
         Program.Check(!WorldSkipPolicy.ShouldSkipDistortionCopy(false, 0));
+        Program.Check(!WorldSkipPolicy.ShouldSkipDistortionCopy(false, 1));
         Program.Check(WorldSkipPolicy.ShouldSkipDistortionCopy(true, 0));
-        Program.Check(!WorldSkipPolicy.ShouldSkipDistortionCopy(true, 1));
+        Program.Check(WorldSkipPolicy.ShouldSkipDistortionCopy(true, 1));
         Program.Check(!WorldSkipPolicy.ShouldSkipDistortionCopy(true, 2));
+
+        // Defensive null-target guard for Apricot_CopyDistortion (prevents ProcessCommands C0000005 @ +0x5C)
+        Program.Check(!WorldSkipPolicy.HasValidDistortionTargets(1, 0x1000, 0x2000, 0));
+        Program.Check(!WorldSkipPolicy.HasValidDistortionTargets(1, 0, 0x2000, 0x3000));
+        Program.Check(WorldSkipPolicy.HasValidDistortionTargets(1, 0x1000, 0, 0x3000));
+        Program.Check(!WorldSkipPolicy.HasValidDistortionTargets(0, 0x1000, 0, 0x3000));
+        Program.Check(!WorldSkipPolicy.HasValidDistortionTargets(0, 0, 0x2000, 0x3000));
+        Program.Check(WorldSkipPolicy.HasValidDistortionTargets(0, 0x1000, 0x2000, 0));
+        Program.Check(WorldSkipPolicy.HasValidDistortionTargets(2, 0, 0, 0));
     }
 
     private static void TestSignatureParsingAndUniqueness()

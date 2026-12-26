@@ -73,6 +73,12 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     internal const string SubSigApricotPoolPtr =
         "48 8B 05 ?? ?? ?? ?? 89 A8 00 A0 07 00";
 
+    internal const string SubSigFrameworkPtr =
+        "48 8B 0D ?? ?? ?? ?? 48 8D 93 38 91 02 00 48 81 C1 00 17 00 00";
+
+    internal const string SubSigRenderTargetMgrPtr =
+        "4C 8B 0D ?? ?? ?? ?? 41 BC C4 03 02 00";
+
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate void RenderViewBatchDelegate(byte* renderManager, byte isMainOrOffscreen55);
 
@@ -118,8 +124,11 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     private byte** skeletonListHeadPtr;
     private byte** lightManagerPtr;
     private byte** apricotPoolPtr;
+    private byte** frameworkPtr;
+    private byte** renderTargetManagerPtr;
 
     private volatile bool skipActive;
+    private volatile bool frameSkipActive;
     private int disposing;
     private int inDetour;
     private int faulted;
@@ -129,6 +138,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     private long interceptedMainViews;
     private long drainedDeferredTasks;
     private long skippedTargetLineRenders;
+    private long skippedDistortionCopies;
     private long skippedFrameTargetClears;
 
     public bool Available { get; }
@@ -141,6 +151,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     public long InterceptedMainViews => Volatile.Read(ref interceptedMainViews);
     public long DrainedDeferredTasks => Volatile.Read(ref drainedDeferredTasks);
     public long SkippedTargetLineRenders => Volatile.Read(ref skippedTargetLineRenders);
+    public long SkippedDistortionCopies => Volatile.Read(ref skippedDistortionCopies);
     public long SkippedFrameTargetClears => Volatile.Read(ref skippedFrameTargetClears);
 
     public WorldSkipPipeline(IGameInteropProvider interop, IPluginLog log)
@@ -200,6 +211,8 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         nint ppSkeleton = ResolveGlobal("SkeletonListHead*", fnRenderView, 0x200, SubSigSkeletonListHeadPtr, 3, 7);
         nint ppLight = ResolveGlobal("LightManager*", fnRenderView, 0x600, SubSigLightMgrPtr, 3, 7);
         nint ppApricotPool = ResolveGlobal("ApricotPool*", fnApricotSubmit, 0x400, SubSigApricotPoolPtr, 3, 7);
+        nint ppFramework = ResolveGlobal("Framework*", fnRenderView, 0x200, SubSigFrameworkPtr, 3, 7);
+        nint ppRenderTargetMgr = ResolveGlobal("RenderTargetManager*", fnApricotDistort, 0x80, SubSigRenderTargetMgrPtr, 3, 7);
 
         if (failures.Count > 0)
         {
@@ -220,6 +233,8 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         skeletonListHeadPtr = (byte**)ppSkeleton;
         lightManagerPtr = (byte**)ppLight;
         apricotPoolPtr = (byte**)ppApricotPool;
+        frameworkPtr = (byte**)ppFramework;
+        renderTargetManagerPtr = (byte**)ppRenderTargetMgr;
 
         try
         {
@@ -240,9 +255,9 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
             clearFrameTargetsHook.Enable();
 
             Available = true;
-            StatusSummary = "surgical-hooks (14/14 AOB + 4/4 RIP OK)";
+            StatusSummary = "surgical-hooks (14/14 AOB + 6/6 RIP OK)";
             log.Information(
-                $"[RenderLab] WorldSkipPipeline ready (14/14 AOB + 4/4 RIP OK): " +
+                $"[RenderLab] WorldSkipPipeline ready (14/14 AOB + 6/6 RIP OK): " +
                 $"RenderViewBatch=0x{fnRenderViewBatch:X} RenderView=0x{fnRenderView:X} " +
                 $"TargetLineRender=0x{fnTargetLineRender:X} ZoneLines=0x{fnZoneLines:X} " +
                 $"ApricotSubmit=0x{fnApricotSubmit:X} ApricotDistort=0x{fnApricotDistort:X} " +
@@ -261,12 +276,22 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         skipActive = Available && !Faulted && active;
     }
 
-    private bool ShouldSkipNow() =>
+    private bool ShouldSkipRequested() =>
         skipActive && Volatile.Read(ref disposing) == 0 && Volatile.Read(ref faulted) == 0;
+
+    /// <summary>
+    /// Per-frame latched skip decision set once at the start of RenderManager::Render inside
+    /// ClearFrameTargetsDetour so every hook in a frame (ClearFrameTargets, RenderViewBatch,
+    /// RenderView, Apricot_ZoneLines, Apricot_RenderSubmit, Apricot_CopyDistortion, TargetLineRender)
+    /// sees a consistent skip state without mid-frame split-brain races.
+    /// </summary>
+    private bool IsFrameSkipping() =>
+        frameSkipActive && Volatile.Read(ref disposing) == 0 && Volatile.Read(ref faulted) == 0;
 
     private void OnDetourFault(string site, Exception ex)
     {
         skipActive = false;
+        frameSkipActive = false;
         if (Interlocked.Exchange(ref faulted, 1) == 0)
             log.Error(ex, $"[RenderLab] WorldSkipPipeline fault in {site}; surgical skip disabled for safety");
     }
@@ -276,7 +301,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         Interlocked.Increment(ref inDetour);
         try
         {
-            if (ShouldSkipNow() && renderManager != null && cullingManagerPtr != null)
+            if (IsFrameSkipping() && renderManager != null && cullingManagerPtr != null)
             {
                 byte* cullingMgr = *cullingManagerPtr;
                 if (cullingMgr != null)
@@ -314,7 +339,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         Interlocked.Increment(ref inDetour);
         try
         {
-            if (WorldSkipPolicy.ShouldInterceptRenderView(ShouldSkipNow(), viewId) && renderManager != null)
+            if (WorldSkipPolicy.ShouldInterceptRenderView(IsFrameSkipping(), viewId) && renderManager != null)
             {
                 ExecuteMainViewSkipOnRenderThread(renderManager);
                 Interlocked.Increment(ref interceptedMainViews);
@@ -342,7 +367,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     private void ExecuteMainViewSkipOnRenderThread(byte* renderManager)
     {
         // 1. Drain RenderManager+0x88C0 (fixed 4096) + +0x108C8 (overflow std::vector) deferred queue.
-        byte* fw = (byte*)Framework.Instance();
+        byte* fw = frameworkPtr != null ? *frameworkPtr : (byte*)Framework.Instance();
         if (fw != null)
         {
             byte* jobSys = fw + WorldSkipPolicy.FrameworkJobSystemOffset;
@@ -448,7 +473,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         Interlocked.Increment(ref inDetour);
         try
         {
-            if (WorldSkipPolicy.ShouldSkipTargetLineRender(ShouldSkipNow()))
+            if (WorldSkipPolicy.ShouldSkipTargetLineRender(IsFrameSkipping()))
             {
                 Interlocked.Increment(ref skippedTargetLineRenders);
                 return;
@@ -471,7 +496,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         Interlocked.Increment(ref inDetour);
         try
         {
-            if (WorldSkipPolicy.ShouldSkipZoneLines(ShouldSkipNow()))
+            if (WorldSkipPolicy.ShouldSkipZoneLines(IsFrameSkipping()))
                 return;
         }
         catch (Exception ex)
@@ -491,7 +516,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         Interlocked.Increment(ref inDetour);
         try
         {
-            if (ShouldSkipNow() && apricotPoolPtr != null)
+            if (IsFrameSkipping() && apricotPoolPtr != null)
             {
                 byte* pool = *apricotPoolPtr;
                 if (pool != null)
@@ -521,8 +546,37 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         Interlocked.Increment(ref inDetour);
         try
         {
-            if (WorldSkipPolicy.ShouldSkipDistortionCopy(ShouldSkipNow(), mode))
+            if (WorldSkipPolicy.ShouldSkipDistortionCopy(IsFrameSkipping(), mode))
+            {
+                Interlocked.Increment(ref skippedDistortionCopies);
                 return;
+            }
+
+            // Defensive guard even outside active skip (e.g., unload/transition): never allow
+            // Apricot_CopyDistortion to submit a Command Type 0x0C (CopyTexture) with null src/dst,
+            // which dereferences [NULL + 0x5C] in ImmediateContext::ProcessCommands.
+            if (mode is 0 or 1 && Volatile.Read(ref disposing) == 0 && renderTargetManagerPtr != null)
+            {
+                byte* rtm = *renderTargetManagerPtr;
+                nint srcTex = srcDesc != null ? *(nint*)(srcDesc + WorldSkipPolicy.ApricotDistortionSrcTexOffset) : 0;
+                nint mainColor = rtm != null ? *(nint*)(rtm + WorldSkipPolicy.RtmMainColorSourceOffset) : 0;
+                nint scratchSlot = 0;
+                if (mode == 1 && rtm != null)
+                {
+                    byte* tlsCtx = getThreadRenderContext();
+                    if (tlsCtx != null)
+                    {
+                        int subView = *(tlsCtx + WorldSkipPolicy.RenderCtxSubViewByteOffset) & 0x0F;
+                        scratchSlot = *(nint*)(rtm + WorldSkipPolicy.RtmScratchArrayOffset + subView * sizeof(nint));
+                    }
+                }
+
+                if (!WorldSkipPolicy.HasValidDistortionTargets(mode, srcTex, mainColor, scratchSlot))
+                {
+                    Interlocked.Increment(ref skippedDistortionCopies);
+                    return;
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -541,14 +595,17 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
         Interlocked.Increment(ref inDetour);
         try
         {
-            if (WorldSkipPolicy.ShouldSkipFrameTargetClears(ShouldSkipNow()) && renderTargetManager != null)
+            var device = Device.Instance();
+            var hasBackBuffer = device != null && device->SwapChain != null && device->SwapChain->BackBuffer != null;
+            var latchSkip = ShouldSkipRequested() && renderTargetManager != null && hasBackBuffer;
+            frameSkipActive = latchSkip;
+
+            if (WorldSkipPolicy.ShouldSkipFrameTargetClears(latchSkip))
             {
                 // Skip ~24 unused G-Buffer/Shadow RTV clears, keeping the exact 4-line epilogue (0x1402D832A..0x1402D8366)
                 // so RenderTargetManager::0x1402DA2A0 binds SwapChain->BackBuffer cleanly at frame end.
                 NativeMemory.Clear(renderTargetManager + WorldSkipPolicy.RtmScratchArrayOffset, WorldSkipPolicy.RtmScratchArrayBytes);
-                var device = Device.Instance();
-                if (device != null && device->SwapChain != null)
-                    *(nint*)(renderTargetManager + WorldSkipPolicy.RtmActiveBackBufferOffset) = (nint)device->SwapChain->BackBuffer;
+                *(nint*)(renderTargetManager + WorldSkipPolicy.RtmActiveBackBufferOffset) = (nint)device->SwapChain->BackBuffer;
                 *(nint*)(renderTargetManager + WorldSkipPolicy.RtmActiveDepthOffset) =
                     *(nint*)(renderTargetManager + WorldSkipPolicy.RtmMainDepthSourceOffset);
                 *(renderTargetManager + WorldSkipPolicy.RtmClearedFlagOffset) = 0;
@@ -664,6 +721,7 @@ internal sealed unsafe class WorldSkipPipeline : IDisposable
     {
         Interlocked.Exchange(ref disposing, 1);
         skipActive = false;
+        frameSkipActive = false;
         CleanupHooks();
     }
 }

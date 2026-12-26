@@ -103,6 +103,7 @@ internal sealed unsafe class RenderLabController : IDisposable
     public long InterceptedMainViews => worldSkip.InterceptedMainViews;
     public long DrainedDeferredTasks => worldSkip.DrainedDeferredTasks;
     public long SkippedTargetLineRenders => worldSkip.SkippedTargetLineRenders;
+    public long SkippedDistortionCopies => worldSkip.SkippedDistortionCopies;
     public long SkippedFrameTargetClears => worldSkip.SkippedFrameTargetClears;
     public uint BackBufferWidth { get; private set; }
     public uint BackBufferHeight { get; private set; }
@@ -231,7 +232,7 @@ internal sealed unsafe class RenderLabController : IDisposable
                 $"matches={BackBufferClearHits} attempts={SubmissionAttempts} " +
                 $"uploads={InjectedFrames} skip={ActualSkip3D} nativeFlag={ActualIs3DRenderingDisabled} " +
                 $"skipMode={SkipModeTag} skipBatches={SkippedViewBatches} mainViews={InterceptedMainViews} " +
-                $"drained={DrainedDeferredTasks} source={intent.Source} " +
+                $"drained={DrainedDeferredTasks} distortSkip={SkippedDistortionCopies} source={intent.Source} " +
                 $"receiveOnly={intent.ReceiveOnly} output={output} capture={Capture.Active} diagnosticsFailed={commands.DiagnosticErrors} failed={LastInjectError != null}");
         }
         var windowSec = Stopwatch.GetElapsedTime(statsWindowStart, now).TotalSeconds;

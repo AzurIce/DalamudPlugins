@@ -35,25 +35,30 @@ internal static unsafe class WorldSkipPolicy
     public const int ApricotBucketLayer0Offset = 0x7A000; // View 0x1E, SubView 0x0C (Main world 3D VFX)
     public const int ApricotBucketLayer9Offset = 0x7A024; // View 0x1E, SubView 0x0E (Main post-tone VFX)
 
-    // RenderTargetManager ClearFrameTargets epilogue offsets
+    // RenderTargetManager ClearFrameTargets & distortion offsets
+    public const int RtmMainColorSourceOffset = 0x68;
+    public const int RtmMainDepthSourceOffset = 0x70;
+    public const int RtmClearedFlagOffset = 0x45C;
     public const int RtmScratchArrayOffset = 0x470;
     public const int RtmScratchArrayBytes = 0x100;
     public const int RtmActiveBackBufferOffset = 0x570;
     public const int RtmActiveDepthOffset = 0x578;
-    public const int RtmMainDepthSourceOffset = 0x70;
-    public const int RtmClearedFlagOffset = 0x45C;
+
+    // Apricot distortion source descriptor offset
+    public const int ApricotDistortionSrcTexOffset = 0x10;
+
+    // RenderContext offsets
+    public const int RenderCtxSortKeyOffset = 0x08;
+    public const int RenderCtxSubViewByteOffset = 0x0B;
+    public const int RenderCtxViewIdOffset = 0x0C;
+    public const int RenderCtxLockSubViewOffset = 0x2F70;
+    public const uint ClearCmdBytes = 0x38;
 
     // CullingManager batch offsets
     public const int CullingBatchCountOffset = 0x28;
     public const int CullingBatchViewsOffset = 0x2C;
     public const int CullingBatchMaskOffset = 0x4C;
     public const int CullingMaxBatchViews = 4;
-
-    // RenderContext offsets
-    public const int RenderCtxSortKeyOffset = 0x08;
-    public const int RenderCtxViewIdOffset = 0x0C;
-    public const int RenderCtxLockSubViewOffset = 0x2F70;
-    public const uint ClearCmdBytes = 0x38;
 
     // Native JobList offsets (identical layout across all Render.Manager & LightManager job queues)
     public const int JobListEntriesPtrOffset = 0x08;
@@ -97,8 +102,28 @@ internal static unsafe class WorldSkipPolicy
 
     public static bool ShouldSkipZoneLines(bool skipActive) => skipActive;
 
+    /// <summary>
+    /// Apricot_CopyDistortion (0x1403874D0) is only ever called from Apricot_RenderLayerWorker for
+    /// Layer 0 (Main 3D world view 0x1E), with mode=1 (copy into RenderTargetManager+0x470[SubView])
+    /// or mode=0 (copy into MainColor). Both modes target Main 3D RTs and must be skipped when
+    /// surgical 3D world skip is active; mode=1 also crashes ProcessCommands (C0000005 @ +0x5C)
+    /// if RTM+0x470[SubView] is null because RenderView(0x1E) was skipped.
+    /// </summary>
     public static bool ShouldSkipDistortionCopy(bool skipActive, int mode) =>
-        skipActive && mode == 0;
+        skipActive && mode is 0 or 1;
+
+    /// <summary>
+    /// Defensive null-target check for Apricot_CopyDistortion even when surgical skip is inactive
+    /// (e.g., mid-frame toggle-off or uninitialized frame), preventing Command Type 0x0C with a
+    /// null src/dst texture from crashing ImmediateContext::ProcessCommands.
+    /// </summary>
+    public static bool HasValidDistortionTargets(int mode, nint srcTexture, nint mainColorTexture, nint scratchSlotTexture) =>
+        mode switch
+        {
+            0 => srcTexture != 0 && mainColorTexture != 0,
+            1 => srcTexture != 0 && scratchSlotTexture != 0,
+            _ => true,
+        };
 
     public static bool ShouldSkipFrameTargetClears(bool skipActive) => skipActive;
 

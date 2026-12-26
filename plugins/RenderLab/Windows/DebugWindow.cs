@@ -221,7 +221,7 @@ internal sealed class DebugWindow : Window, IDisposable
         // --- 3. Engine & Hook Telemetry ---
         ImGui.TextWrapped("FF14 渲染管线与 Hook 诊断");
         ImGui.TextWrapped($"RenderManager: 0x{controller.LastRenderManagerPtr:X} | Skip3D = {controller.ActualSkip3D} | NativeIs3DRenderingDisabled = {controller.ActualIs3DRenderingDisabled}");
-        ImGui.TextWrapped($"WorldSkip: {controller.SkipBackendStatus} | 跳过批次={controller.SkippedViewBatches} | 拦截主视图={controller.InterceptedMainViews} | 延迟队列={controller.DrainedDeferredTasks} | 目标线={controller.SkippedTargetLineRenders} | 帧初清屏={controller.SkippedFrameTargetClears}");
+        ImGui.TextWrapped($"WorldSkip: {controller.SkipBackendStatus} | 跳过批次={controller.SkippedViewBatches} | 拦截主视图={controller.InterceptedMainViews} | 延迟队列={controller.DrainedDeferredTasks} | 扭曲拷贝={controller.SkippedDistortionCopies} | 目标线={controller.SkippedTargetLineRenders} | 帧初清屏={controller.SkippedFrameTargetClears}");
         ImGui.TextWrapped($"渲染回调: {(controller.HookEnabled ? "Enabled" : "Disabled")} | 批次: {controller.TotalProcessCalls} | D3D11 清屏: {controller.ClearDispatches} | 观察批次内: {controller.BatchClears}");
         ImGui.TextWrapped($"BackBuffer Clear 命中: {controller.BackBufferClearHits} ({controller.HitsPerSec:F1}/s) | 提交尝试: {controller.SubmissionAttempts} | 复制提交: {controller.InjectedFrames} ({controller.InjectedPerSec:F1}/s)");
         ImGui.TextWrapped($"BackBuffer: {controller.BackBufferWidth}x{controller.BackBufferHeight} | {D3D11Interop.FormatName(controller.BackBufferFormat)} | MSAA={controller.BackBufferSampleCount}");
