@@ -170,6 +170,7 @@ internal static class LiveAppearance
             eyebrows=(int)d.Eyebrows,
             eyeShape=(int)d.EyeShape,
             smallIris=d.SmallIris,
+            facialFeatures=(int)d[0x0C],
             nose=(int)d.Nose,
             jaw=(int)d.Jaw,
             mouth=(int)d.Mouth,
