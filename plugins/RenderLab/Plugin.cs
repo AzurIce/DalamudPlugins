@@ -52,6 +52,7 @@ public sealed class Plugin : IDalamudPlugin
 
         sync = new(framework, clientState, condition, data, objects, log);
         sync.AttachBridge(controller.Bridge);
+        sync.SetSkip3DProvider(() => controller.ActualSkip3D);
         controller.SetSceneEpochProvider(() => sync.SceneEpoch);
         this.framework = framework;
         runtime = new(Path.Combine(pluginInterface.AssemblyLocation.DirectoryName!, "RenderLab.key"));

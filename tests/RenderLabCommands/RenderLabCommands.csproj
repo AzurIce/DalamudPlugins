@@ -12,6 +12,7 @@
     <Compile Include="../../plugins/RenderLab/D3D11Interop.cs" />
     <Compile Include="../../plugins/RenderLab/RenderCommands.cs" />
     <Compile Include="../../plugins/RenderLab/RenderMode.cs" />
+    <Compile Include="../../plugins/RenderLab/WorldSkipPolicy.cs" />
     <Compile Include="../../plugins/RenderLab/Scene/LiveSky.cs" />
     <Compile Include="../../plugins/RenderLab/Scene/LiveWrinkles.cs" />
     <Compile Include="../../plugins/RenderLab/Scene/CrowdBinaryProtocol.cs" />

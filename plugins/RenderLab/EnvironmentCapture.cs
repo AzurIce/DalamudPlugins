@@ -64,7 +64,7 @@ internal sealed class EnvironmentCapture(string directory, IPluginLog log)
 
     // Called from Dalamud UI draw after a completed batch, with normal 3D enabled for several frames.
     public unsafe void Read(ulong seq, uint territory, nint device, nint context, nint backBuffer,
-        GpuFrameBridge gpu, RenderRequest request)
+        GpuFrameBridge gpu, RenderRequest request, bool skip3D = false)
     {
         var shot = Volatile.Read(ref pending);
         if (shot is not { Ready: true } || seq - shot.Start is < 5 or > 30 ||
@@ -73,7 +73,7 @@ internal sealed class EnvironmentCapture(string directory, IPluginLog log)
         {
             var manager = Manager.Instance();
             if (territory != shot.Camera.territoryId || device == 0 || context == 0 ||
-                manager == null || manager->Is3DRenderingDisabled)
+                skip3D || manager == null || manager->Is3DRenderingDisabled)
                 throw new InvalidOperationException("Scene or D3D context changed");
             var targets = RenderTargetManager.Instance();
             var texture = targets == null ? null : targets->ToneAdjustSource;

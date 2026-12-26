@@ -32,6 +32,7 @@ internal sealed class SceneSync(IFramework framework, IClientState client, ICond
 {
     private SceneTransport? transport;
     private SharedFrameBridge? feedbackBridge;
+    private Func<bool>? skip3DProvider;
     private readonly SceneSyncPolicy policy = new();
     private readonly CrowdScheduler crowdScheduler = new();
     private readonly LiveBodyPose.PoseScratch poseScratch = new();
@@ -69,6 +70,7 @@ internal sealed class SceneSync(IFramework framework, IClientState client, ICond
     public bool LastSkip3D => lastSkip3D;
     public uint SceneEpoch => (uint)Volatile.Read(ref sceneEpoch);
     public void AttachBridge(SharedFrameBridge? bridge) => feedbackBridge = bridge;
+    public void SetSkip3DProvider(Func<bool>? provider) => skip3DProvider = provider;
     public (ChannelSample State, ChannelSample Layout) Snapshot() => transport?.Snapshot() ?? default;
     public ChannelSample CrowdSnapshot() => transport?.CrowdSnapshot() ?? default;
     public ChannelSample VfxSnapshot() => transport?.VfxSnapshot() ?? default;
@@ -732,8 +734,9 @@ internal sealed class SceneSync(IFramework framework, IClientState client, ICond
         return true;
     }
 
-    private static unsafe bool Is3DRenderingSkipped()
+    private unsafe bool Is3DRenderingSkipped()
     {
+        if (skip3DProvider != null && skip3DProvider()) return true;
         var rm = RenderManager.Instance();
         return rm != null && rm->Is3DRenderingDisabled;
     }

@@ -1,0 +1,308 @@
+using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
+
+namespace RenderLab;
+
+internal enum ViewBatchAction : byte
+{
+    Empty = 0,
+    PassThrough = 1,
+    SkipAndClear = 2,
+}
+
+/// <summary>
+/// Pure, zero-dependency policy, AOB uniqueness scanner, RIP-relative resolver,
+/// and native struct helpers for Option A surgical 3D world-rendering skip.
+/// </summary>
+internal static unsafe class WorldSkipPolicy
+{
+    // Native FF14 Render.Manager view IDs
+    public const int ViewOffscreen8Slot = 0x19; // OffscreenRenderingManager 8-slot UI-3D (CharaView / Portraits / Try-On)
+    public const int ViewMain = 0x1E;           // Main 3D world view
+    public const int ViewPresentation = 0x1F;   // Presentation / UI view
+    public const int ViewOffscreenUi = 0x55;    // Offscreen UI view
+
+    // Native Render.Manager deferred queue & JobList offsets (verified on ffxiv_dx11.exe 2026.11.25.0000.0000)
+    public const int RenderMgrDeferredFixedOffset = 0x88C0;
+    public const int RenderMgrDeferredFixedCapacity = 0x1000;
+    public const int RenderMgrDeferredCountOffset = 0x108C0;
+    public const int RenderMgrDeferredVecBeginOffset = 0x108C8;
+    public const int RenderMgrDeferredVecEndOffset = 0x108D0;
+    public const int RenderMgrSyncObjOffset = 0x29138;
+    public const int FrameworkJobSystemOffset = 0x1700;
+
+    // ApricotPool 12-layer bucket count offsets (stride 4 bytes at +0x7A000..+0x7A02C)
+    public const int ApricotBucketLayer0Offset = 0x7A000; // View 0x1E, SubView 0x0C (Main world 3D VFX)
+    public const int ApricotBucketLayer9Offset = 0x7A024; // View 0x1E, SubView 0x0E (Main post-tone VFX)
+
+    // RenderTargetManager ClearFrameTargets epilogue offsets
+    public const int RtmScratchArrayOffset = 0x470;
+    public const int RtmScratchArrayBytes = 0x100;
+    public const int RtmActiveBackBufferOffset = 0x570;
+    public const int RtmActiveDepthOffset = 0x578;
+    public const int RtmMainDepthSourceOffset = 0x70;
+    public const int RtmClearedFlagOffset = 0x45C;
+
+    // CullingManager batch offsets
+    public const int CullingBatchCountOffset = 0x28;
+    public const int CullingBatchViewsOffset = 0x2C;
+    public const int CullingBatchMaskOffset = 0x4C;
+    public const int CullingMaxBatchViews = 4;
+
+    // RenderContext offsets
+    public const int RenderCtxSortKeyOffset = 0x08;
+    public const int RenderCtxViewIdOffset = 0x0C;
+    public const int RenderCtxLockSubViewOffset = 0x2F70;
+    public const uint ClearCmdBytes = 0x38;
+
+    // Native JobList offsets (identical layout across all Render.Manager & LightManager job queues)
+    public const int JobListEntriesPtrOffset = 0x08;
+    public const int JobListEntryCountOffset = 0x10;
+    public const int JobListActiveCtxOffset = 0x20;
+    public const int JobListActiveFnOffset = 0x28;
+    public const int JobListCountersOffset = 0x30;
+    public const int JobListCounterSlots = 16;
+    public const int JobListTotalCountOffset = 0xB0;
+    public const int JobEntryStride = 0x28;
+    public const int JobEntryStatusOffset = 0x10;
+    public const int JobEntryOutPtrOffset = 0x20;
+
+    public static bool IsPreservedView(int viewId) =>
+        viewId is ViewOffscreen8Slot or ViewOffscreenUi or ViewMain;
+
+    /// <summary>
+    /// Classifies a CullingManager view batch when surgical 3D skip is active.
+    /// Shadow/environment/reflection batches (Views 0x00..0x18, 0x1A..0x1D) are skipped and cleared;
+    /// any batch containing UI-3D (0x19 / 0x55) or Main (0x1E, which runs CullingManager then is
+    /// intercepted inside RenderView) passes through.
+    /// </summary>
+    public static ViewBatchAction ClassifyViewBatch(ReadOnlySpan<int> viewIds)
+    {
+        if (viewIds.IsEmpty)
+            return ViewBatchAction.Empty;
+
+        for (int i = 0; i < viewIds.Length; i++)
+        {
+            if (IsPreservedView(viewIds[i]))
+                return ViewBatchAction.PassThrough;
+        }
+
+        return ViewBatchAction.SkipAndClear;
+    }
+
+    public static bool ShouldInterceptRenderView(bool skipActive, int viewId) =>
+        skipActive && viewId == ViewMain;
+
+    public static bool ShouldSkipTargetLineRender(bool skipActive) => skipActive;
+
+    public static bool ShouldSkipZoneLines(bool skipActive) => skipActive;
+
+    public static bool ShouldSkipDistortionCopy(bool skipActive, int mode) =>
+        skipActive && mode == 0;
+
+    public static bool ShouldSkipFrameTargetClears(bool skipActive) => skipActive;
+
+    /// <summary>
+    /// Parses an IDA-style hex signature with ?? or ? wildcards into byte + mask arrays.
+    /// Returns false on empty or malformed patterns, or if the first byte is wildcarded.
+    /// </summary>
+    public static bool TryParseSignature(string signature, out byte[] bytes, out byte[] mask)
+    {
+        bytes = [];
+        mask = [];
+        if (string.IsNullOrWhiteSpace(signature))
+            return false;
+
+        var tokens = signature.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length == 0)
+            return false;
+
+        var b = new byte[tokens.Length];
+        var m = new byte[tokens.Length];
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            var tok = tokens[i];
+            if (tok is "?" or "??")
+            {
+                if (i == 0) return false;
+                b[i] = 0;
+                m[i] = 0;
+            }
+            else if (tok.Length == 2 && byte.TryParse(tok, System.Globalization.NumberStyles.HexNumber, null, out var parsed))
+            {
+                b[i] = parsed;
+                m[i] = 0xFF;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        bytes = b;
+        mask = m;
+        return true;
+    }
+
+    /// <summary>
+    /// Scans <paramref name="haystack"/> for <paramref name="signature"/> and succeeds ONLY if
+    /// there is exactly 1 match (rejects both 0 matches and ambiguous >1 matches).
+    /// </summary>
+    public static bool TryFindUniquePattern(
+        ReadOnlySpan<byte> haystack,
+        string signature,
+        out int matchOffset,
+        out int matchCount)
+    {
+        matchOffset = -1;
+        matchCount = 0;
+
+        if (!TryParseSignature(signature, out var pat, out var mask))
+            return false;
+
+        int patLen = pat.Length;
+        if (haystack.Length < patLen)
+            return false;
+
+        byte first = pat[0];
+        int searchLimit = haystack.Length - patLen;
+        int pos = 0;
+
+        while (pos <= searchLimit)
+        {
+            int rel = haystack.Slice(pos, searchLimit - pos + 1).IndexOf(first);
+            if (rel < 0)
+                break;
+
+            int candidate = pos + rel;
+            bool ok = true;
+            for (int j = 1; j < patLen; j++)
+            {
+                if (mask[j] != 0 && haystack[candidate + j] != pat[j])
+                {
+                    ok = false;
+                    break;
+                }
+            }
+
+            if (ok)
+            {
+                matchCount++;
+                if (matchCount == 1)
+                    matchOffset = candidate;
+                else
+                {
+                    matchOffset = -1;
+                    return false;
+                }
+            }
+
+            pos = candidate + 1;
+        }
+
+        return matchCount == 1;
+    }
+
+    /// <summary>
+    /// Finds a unique sub-pattern inside <paramref name="fnBytes"/> and resolves its x64 RIP-relative
+    /// displacement into an absolute target address.
+    /// </summary>
+    public static bool TryResolveRipRelative(
+        ReadOnlySpan<byte> fnBytes,
+        nint fnBase,
+        string subSignature,
+        int dispOffsetInPattern,
+        int instructionLength,
+        nint moduleBase,
+        int moduleSize,
+        out nint targetAddress)
+    {
+        targetAddress = 0;
+        if (dispOffsetInPattern < 0 || instructionLength < dispOffsetInPattern + 4)
+            return false;
+
+        if (!TryFindUniquePattern(fnBytes, subSignature, out int offset, out _))
+            return false;
+
+        if (offset + dispOffsetInPattern + 4 > fnBytes.Length)
+            return false;
+
+        int disp = BinaryPrimitives.ReadInt32LittleEndian(fnBytes.Slice(offset + dispOffsetInPattern, 4));
+        long resolved = (long)fnBase + offset + instructionLength + disp;
+        long modStart = (long)moduleBase;
+        long modEnd = modStart + moduleSize;
+        if (resolved < modStart || resolved + 8 > modEnd)
+            return false;
+
+        targetAddress = (nint)resolved;
+        return true;
+    }
+
+    /// <summary>
+    /// Resets a native Render.Manager / LightManager JobList structure when its worker jobs were not launched.
+    /// Mirrors the non-worker epilogue cleanup in RenderManager::RenderView (0x1402BAF78..0x1402BB605).
+    /// </summary>
+    public static void ResetJobList(byte* jobList, uint resetStatus)
+    {
+        if (jobList == null)
+            return;
+
+        // Only reset cleanly when no async worker batch is in flight (+0x28 == 0).
+        if (*(nint*)(jobList + JobListActiveFnOffset) != 0)
+            return;
+
+        uint entryCount = *(uint*)(jobList + JobListEntryCountOffset);
+        byte* entries = *(byte**)(jobList + JobListEntriesPtrOffset);
+        if (entries != null && entryCount > 0 && entryCount <= 4096)
+        {
+            for (uint i = 0; i < entryCount; i++)
+            {
+                byte* entry = entries + i * JobEntryStride;
+                *(uint*)(entry + JobEntryStatusOffset) = resetStatus;
+                *(nint*)(entry + JobEntryOutPtrOffset) = 0;
+            }
+        }
+
+        for (int i = 0; i < JobListCounterSlots; i++)
+        {
+            uint* counter = *(uint**)(jobList + JobListCountersOffset + i * sizeof(nint));
+            if (counter != null)
+                *counter = 0;
+        }
+
+        *(uint*)(jobList + JobListTotalCountOffset) = 0;
+    }
+
+    /// <summary>
+    /// Computes the SortKey value used by RenderManager::Render's BackBuffer clear (0x1402BA6DF..0x1402BA711):
+    /// forces upper nibble to 0xC when subview lock byte (+0x2F70) is 0, then masks low 28 bits.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint ComputeBackBufferClearSortKey(uint existingSortKey, byte subViewLocked)
+    {
+        uint sortKey = existingSortKey;
+        if (subViewLocked == 0)
+            sortKey = (sortKey & 0x0FFFFFFFu) | 0xC0000000u;
+        return sortKey & 0xF0000000u;
+    }
+
+    /// <summary>
+    /// Formats a native 0x38-byte ClearRenderTargetView render command (cmd type 4) matching
+    /// RenderManager::Render 0x1402BA7C9..0x1402BA7EE byte-for-byte.
+    /// </summary>
+    public static void FormatClearCommand(byte* cmd, float r, float g, float b, float a)
+    {
+        if (cmd == null)
+            return;
+
+        *(uint*)(cmd + 0x00) = 4u;          // Command type: Clear
+        *(uint*)(cmd + 0x04) = 1u;          // Clear color flag
+        *(float*)(cmd + 0x08) = r;
+        *(float*)(cmd + 0x0C) = g;
+        *(float*)(cmd + 0x10) = b;
+        *(float*)(cmd + 0x14) = a;
+        *(float*)(cmd + 0x18) = 1.0f;       // Depth 0x3F800000
+        *(ushort*)(cmd + 0x1C) = 0xFF00;    // Stencil / flags
+        *(ulong*)(cmd + 0x20) = 0UL;
+    }
+}

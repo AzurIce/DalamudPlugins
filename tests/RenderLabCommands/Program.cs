@@ -23,6 +23,7 @@ internal static unsafe class Program
         try { Test(device); }
         finally { NativeMemory.Free(device); }
         WrinklePoseChecks.Run();
+        WorldSkipChecks.Run();
     }
 
     // These COM test doubles use the ABI and named slots from the same SDK as the plugin.
